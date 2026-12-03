@@ -1,0 +1,66 @@
+`timescale 1ns/1ps
+
+module mipi_csi_harness;
+    import uvm_pkg::*;
+    `include "uvm_macros.svh"
+
+    logic clk;
+    logic rst_n;
+    tri dphy_clk_p;
+    tri dphy_clk_n;
+    tri [3:0] dphy_data_p;
+    tri [3:0] dphy_data_n;
+    tri [2:0] cphy_a;
+    tri [2:0] cphy_b;
+    tri [2:0] cphy_c;
+    string fsdb_file;
+
+    mipi_csi_tx_if tx_vif (
+        .clk(clk),
+        .rst_n(rst_n),
+        .dphy_clk_p(dphy_clk_p),
+        .dphy_clk_n(dphy_clk_n),
+        .dphy_data_p(dphy_data_p),
+        .dphy_data_n(dphy_data_n),
+        .cphy_a(cphy_a),
+        .cphy_b(cphy_b),
+        .cphy_c(cphy_c)
+    );
+
+    mipi_csi_rx_if rx_vif (
+        .clk(clk),
+        .rst_n(rst_n),
+        .dphy_clk_p(dphy_clk_p),
+        .dphy_clk_n(dphy_clk_n),
+        .dphy_data_p(dphy_data_p),
+        .dphy_data_n(dphy_data_n),
+        .cphy_a(cphy_a),
+        .cphy_b(cphy_b),
+        .cphy_c(cphy_c)
+    );
+
+    initial begin
+        clk = 1'b0;
+        forever #5ns clk = ~clk;
+    end
+
+    initial begin
+        rst_n = 1'b0;
+        repeat (5) @(posedge clk);
+        rst_n <= 1'b1;
+    end
+
+    initial begin
+        if (!$value$plusargs("FSDB_FILE=%s", fsdb_file)) begin
+            fsdb_file = "mipi_csi.fsdb";
+        end
+        uvm_config_db#(virtual mipi_csi_tx_if)::set(null,
+            "uvm_test_top.env.tx_agent", "vif", tx_vif);
+        uvm_config_db#(virtual mipi_csi_rx_if)::set(null,
+            "uvm_test_top.env.rx_agent", "vif", rx_vif);
+        $fsdbDumpfile(fsdb_file);
+        $fsdbDumpvars(0, mipi_csi_harness, "+all");
+        $fsdbDumpMDA(10, mipi_csi_harness);
+        run_test();
+    end
+endmodule

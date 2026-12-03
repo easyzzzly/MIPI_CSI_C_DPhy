@@ -1,0 +1,17 @@
+sim/*/
+simv
+simv.daidir/
+csrc/
+*.daidir/
+*.vdb
+*.fsdb
+*.log
+*.key
+novas.conf
+novas.rc
+verdiLog/
+DVEfiles/
+*.vpd
+.fsm.sch.verilog.xml
+.env
+*.pem
