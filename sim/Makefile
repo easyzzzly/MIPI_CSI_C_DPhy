@@ -17,13 +17,15 @@ WAVE_DIR := $(MODE_DIR)/wave
 SIM_LOG := $(LOG_DIR)/$(TC)_$(SEED).log
 WAVE_FILE := $(WAVE_DIR)/$(TC)_$(SEED).fsdb
 REGRESS_LIST := $(ROOT_DIR)/cfg/modes/$(MODE)/regress.list
+NEGATIVE_TC ?= tc_checker_negative
+NEGATIVE_LOG := $(LOG_DIR)/$(NEGATIVE_TC)_$(SEED).log
 
 VCS_FLAGS := -f $(ROOT_DIR)/cfg/compile.opts
 VCS_FLAGS += -f $(ROOT_DIR)/cfg/modes/$(MODE)/compile.opts
 VCS_FLAGS += -f $(ROOT_DIR)/cfg/modes/$(MODE)/macros.f
 VCS_FLAGS += -f $(ROOT_DIR)/cfg/filelist.f
 
-.PHONY: all compile sim regress wave clean help
+.PHONY: all compile sim regress negative wave clean help
 
 all: compile sim
 
@@ -45,6 +47,7 @@ sim:
 	@echo "PASS: $(TC) seed=$(SEED)"
 
 regress:
+	@test -r $(REGRESS_LIST) || { echo "Missing regression list: $(REGRESS_LIST)"; exit 1; }
 	@pass=0; fail=0; total=0; \
 	while read -r tc seed; do \
 		case "$$tc" in ""|\#*) continue;; esac; \
@@ -55,8 +58,27 @@ regress:
 			fail=$$((fail + 1)); \
 		fi; \
 	done < $(REGRESS_LIST); \
+	if [[ $$total -eq 0 ]]; then echo "REGRESSION: no tests found"; exit 1; fi; \
 	echo "REGRESSION: $$pass/$$total passed, $$fail failed"; \
 	if [[ $$fail -ne 0 ]]; then exit 1; fi
+
+negative:
+	@rc=0; $(MAKE) --no-print-directory sim MODE=$(MODE) TC=$(NEGATIVE_TC) SEED=$(SEED) VERBOSITY=UVM_LOW || rc=$$?; \
+	if [[ $$rc -eq 0 ]]; then echo "Negative test unexpectedly passed: $(NEGATIVE_TC)"; exit 1; fi; \
+	if ! grep -q "TEST FAILED" $(NEGATIVE_LOG) || grep -q "TEST PASSED" $(NEGATIVE_LOG); then \
+		echo "Incorrect negative result marker: $(NEGATIVE_LOG)"; exit 1; fi; \
+	if ! grep -Eq "^UVM_ERROR[[:space:]]*:[[:space:]]*1[[:space:]]*$$" $(NEGATIVE_LOG); then \
+		echo "Negative test must have exactly one UVM_ERROR: $(NEGATIVE_LOG)"; exit 1; fi; \
+	if ! grep -Eq "^UVM_FATAL[[:space:]]*:[[:space:]]*0[[:space:]]*$$" $(NEGATIVE_LOG); then \
+		echo "Negative test has an unexpected UVM_FATAL: $(NEGATIVE_LOG)"; exit 1; fi; \
+	if [[ "$(NEGATIVE_TC)" == "tc_checker_negative" ]]; then \
+		if [[ "$$(grep -c "MIPI_CSI_CHECKER.*Mismatch expected=.*id=102" $(NEGATIVE_LOG))" -ne 1 ]]; then \
+			echo "Missing exact checker mismatch signature: $(NEGATIVE_LOG)"; exit 1; fi; \
+	elif [[ "$(NEGATIVE_TC)" == "tc_extra_actual_negative" ]]; then \
+		if [[ "$$(grep -c "TC_BASE.*Unconsumed actual transactions=1" $(NEGATIVE_LOG))" -ne 1 ]]; then \
+			echo "Missing extra actual transaction signature: $(NEGATIVE_LOG)"; exit 1; fi; \
+	fi
+	@echo "EXPECTED FAIL: $(NEGATIVE_TC) seed=$(SEED) has the correct error signature"
 
 wave:
 	@test -f $(WAVE_FILE) || { echo "Missing waveform $(WAVE_FILE)"; exit 1; }
@@ -70,5 +92,6 @@ help:
 	@echo "make compile MODE=base_fun"
 	@echo "make sim MODE=base_fun TC=tc_arch_smoke SEED=1"
 	@echo "make regress MODE=base_fun"
+	@echo "make negative MODE=base_fun NEGATIVE_TC=tc_checker_negative SEED=1"
 	@echo "make wave MODE=base_fun TC=tc_arch_smoke SEED=1"
 	@echo "make clean MODE=base_fun"

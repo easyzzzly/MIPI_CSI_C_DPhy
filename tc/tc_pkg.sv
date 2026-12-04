@@ -10,4 +10,5 @@ package tc_pkg;
     `include "tc_base.sv"
     `include "tc_arch_smoke.sv"
     `include "tc_checker_negative.sv"
+    `include "tc_extra_actual_negative.sv"
 endpackage

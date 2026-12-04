@@ -17,7 +17,9 @@
 - transaction 实现深拷贝、比较和字符串诊断；RM 克隆 TX 已接受事务，checker 比较 ID、PHY 类型、访问类型和 payload。
 - `sim/Makefile` 支持 `compile`、`sim`、`regress`、`wave` 和按 mode 清理；编译固定使用 UVM 1.2。
 - 用例日志和 FSDB 均按 `<TC>_<SEED>` 命名，生成目录由 Git 忽略。
-- `tc_checker_negative` 证明 checker 能捕获故意注入的 payload 错误，且不进入正常回归列表。
+- `tc_checker_negative` 证明 checker 能捕获故意注入的 payload 错误；`tc_extra_actual_negative` 证明多余 actual 事务会报错。两者均不进入正常回归列表。
+- `make negative` 自动核对负向用例的精确日志签名，不再依靠人工区分预期失败和无关错误。
+- `tc_base` 使用 analysis FIFO 的 `used()` 检查未消费事务；回归列表缺失、为空或只有注释时均返回失败。
 - 根据当前无 RTL 的阶段范围，移除编译/仿真覆盖率选项、VDB 路径、URG 目标和局部兼容库设置。
 
 ### 验证证据
@@ -28,10 +30,18 @@
 | `tc_arch_smoke`，seed 1 | `TEST PASSED`，`UVM_ERROR=0`，`UVM_FATAL=0` |
 | `tc_arch_smoke`，seed 2 | `TEST PASSED`，`UVM_ERROR=0`，`UVM_FATAL=0` |
 | 完整 `make regress MODE=base_fun` | `REGRESSION: 2/2 passed, 0 failed`，命令返回成功 |
-| `tc_checker_negative`，seed 1 | 恰好 1 个 checker mismatch，`UVM_ERROR=1`，`TEST FAILED`，符合负向预期 |
+| `make negative`，checker mismatch | 恰好 1 个 `MIPI_CSI_CHECKER` 注入项 mismatch，`UVM_ERROR=1`，`TEST FAILED`，外层目标成功 |
+| `make negative`，extra actual | 恰好 1 个 `TC_BASE` 未消费 actual 错误，`UVM_ERROR=1`，`TEST FAILED`，外层目标成功 |
+| 回归列表缺失 / 空列表 | 均明确返回失败，不再以 0/0 假通过 |
 | Verdi 波形流程 | Novas 进程实际启动，KDB 加载 0 error、0 warning，命令日志包含 `debLoadSimResult` 和对应 FSDB |
 
-移除覆盖率流程后，已从干净的 `sim/base_fun/` 重新执行编译和完整正常回归。生成物已确认存在且非空：`simv` 和两个 smoke FSDB。
+移除覆盖率流程后，已从干净的 `sim/base_fun/` 重新执行编译、完整正常回归和两个负向用例。生成物已确认存在且非空：`simv` 和两个 smoke FSDB。
+
+### DeepSeek 独立审查与本地复核
+
+使用已配置的 DeepSeek API 对骨架做只读审查。首次 `deepseek-v4-pro` 任务达到 10 分钟执行时限，随后通过 `deepseek-flash` 续用其只读分析并得到最终结论。审查确认 config DB、active/passive、RM/TLM 连接和 harness 边界没有阻断问题，同时指出多余 actual 遗漏、0/0 回归假通过和负向日志签名不够严格。
+
+上述三项均已修正并通过实际仿真/命令验证。DeepSeek 最初建议使用 FIFO `size()` 检查剩余事务，本地定向测试发现该建议不成立：UVM 1.2 中 `size()` 返回容量，当前无界 FIFO 恒为 0；已根据本机 UVM 源码改用 `used()`，并由 `tc_extra_actual_negative` 证明检查生效。其余低风险建议（默认 cfg 回退、基类可单独运行、暂未使用的配置字段和 TX monitor 输出）留待正式协议设计时处理。
 
 ### 明确未实现
 

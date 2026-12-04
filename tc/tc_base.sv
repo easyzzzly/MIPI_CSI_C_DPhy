@@ -68,6 +68,12 @@ class tc_base extends uvm_test;
         if (env.checker.matched_count + env.checker.mismatch_count != env.checker.expected_count) begin
             `uvm_error("TC_BASE", "Checker did not consume every expected transaction")
         end
+        if (env.expected_fifo.used() != 0) begin
+            `uvm_error("TC_BASE", $sformatf("Unconsumed expected transactions=%0d", env.expected_fifo.used()))
+        end
+        if (env.actual_fifo.used() != 0) begin
+            `uvm_error("TC_BASE", $sformatf("Unconsumed actual transactions=%0d", env.actual_fifo.used()))
+        end
     endfunction
 
     function void report_phase(uvm_phase phase);

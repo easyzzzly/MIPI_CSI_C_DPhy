@@ -78,13 +78,14 @@ make clean MODE=base_fun
 
 这条通路只用于验证 agent/env/RM/FIFO/checker 的 UVM 连接和判定逻辑，**不代表 Lane、Trio、PPI 或 CSI-2 协议闭环**。
 
-checker 负向自测可单独运行：
+负向自测通过独立目标运行：
 
 ```bash
-make sim MODE=base_fun TC=tc_checker_negative SEED=1 VERBOSITY=UVM_LOW
+make negative MODE=base_fun SEED=1
+make negative MODE=base_fun NEGATIVE_TC=tc_extra_actual_negative SEED=1
 ```
 
-该用例故意修改一个 payload 字节，预期产生恰好一个 `MIPI_CSI_CHECKER` mismatch、`UVM_ERROR=1` 和 `TEST FAILED`，因此 `make` 返回失败是正确结果。它不加入正常 `regress.list`。
+`tc_checker_negative` 故意修改一个 payload 字节；`tc_extra_actual_negative` 额外注入一个无期望事务配对的 actual item。`negative` 目标要求底层仿真失败，并精确检查 `TEST FAILED`、`UVM_ERROR=1`、`UVM_FATAL=0` 和各用例专属错误签名。只有全部符合预期时，外层 `make negative` 才返回成功。它们均不加入正常 `regress.list`。
 
 ## 当前范围限制
 
