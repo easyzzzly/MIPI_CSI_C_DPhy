@@ -18,4 +18,6 @@ package tc_pkg;
     `include "tc_dphy_loopback_2lane.sv"
     `include "tc_dphy_loopback_4lane.sv"
     `include "tc_frame_formats.sv"
+    // M2：CSI-2 包级单元自检（packetizer->parser round-trip，不经 PHY）
+    `include "tc_packet_unit.sv"
 endpackage

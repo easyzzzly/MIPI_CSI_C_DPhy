@@ -3,3 +3,4 @@ tc_dphy_loopback 1
 tc_dphy_loopback_2lane 1
 tc_dphy_loopback_4lane 1
 tc_frame_formats 1
+tc_packet_unit 1
