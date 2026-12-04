@@ -12,5 +12,10 @@ package mipi_csi_common_pkg;
         MIPI_CSI_PPI
     } mipi_csi_access_e;
 
+    // 协议常量 / 枚举 / 时序参数 / 错误码 / 注入与 debug 配置（Zhipu glm-5.3 生成，DeepSeek 审校）
+    `include "mipi_csi_defs.svh"
+    // 纯算法函数：CRC16 / 包头 ECC / C-PHY 16<->7 映射 / Lane 辅助（与 Python 黄金模型一致）
+    `include "mipi_csi_algo.svh"
+
     `include "mipi_csi_item.sv"
 endpackage
