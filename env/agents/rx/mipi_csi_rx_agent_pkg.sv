@@ -7,6 +7,7 @@ package mipi_csi_rx_agent_pkg;
 
     `include "mipi_csi_rx_config.sv"
     `include "mipi_csi_dphy_rx.sv"
+    `include "mipi_csi_cphy_rx.sv"
     `include "mipi_csi_rx_driver.sv"
     `include "mipi_csi_rx_monitor.sv"
     `include "mipi_csi_rx_agent.sv"

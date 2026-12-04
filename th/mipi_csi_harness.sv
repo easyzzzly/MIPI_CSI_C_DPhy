@@ -12,9 +12,10 @@ module mipi_csi_harness;
     tri [3:0] dphy_data_p;
     tri [3:0] dphy_data_n;
     tri [3:0] dphy_data_hs_en;
-    tri [2:0] cphy_a;
-    tri [2:0] cphy_b;
-    tri [2:0] cphy_c;
+    tri [5:0] cphy_a;          // 2*3-1：每 trio 2bit 电平
+    tri [5:0] cphy_b;
+    tri [5:0] cphy_c;
+    tri [2:0] cphy_hs_en;
     string fsdb_file;
 
     mipi_csi_tx_if tx_vif (
@@ -28,7 +29,8 @@ module mipi_csi_harness;
         .dphy_data_hs_en(dphy_data_hs_en),
         .cphy_a(cphy_a),
         .cphy_b(cphy_b),
-        .cphy_c(cphy_c)
+        .cphy_c(cphy_c),
+        .cphy_hs_en(cphy_hs_en)
     );
 
     mipi_csi_rx_if rx_vif (
@@ -42,7 +44,8 @@ module mipi_csi_harness;
         .dphy_data_hs_en(dphy_data_hs_en),
         .cphy_a(cphy_a),
         .cphy_b(cphy_b),
-        .cphy_c(cphy_c)
+        .cphy_c(cphy_c),
+        .cphy_hs_en(cphy_hs_en)
     );
 
     initial begin

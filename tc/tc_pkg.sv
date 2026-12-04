@@ -20,4 +20,8 @@ package tc_pkg;
     `include "tc_frame_formats.sv"
     // M2：CSI-2 包级单元自检（packetizer->parser round-trip，不经 PHY）
     `include "tc_packet_unit.sv"
+    // M3：C-PHY 线级自环（1/2/3 trio，word 级）
+    `include "tc_cphy_loopback.sv"
+    `include "tc_cphy_loopback_2trio.sv"
+    `include "tc_cphy_loopback_3trio.sv"
 endpackage

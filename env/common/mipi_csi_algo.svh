@@ -173,7 +173,19 @@ endfunction
 
 // ---------------------------------------------------------------------------
 // 3) C-PHY 16↔7bit 映射与符号编解码 (C-PHY v2.1 §6.1.3, Figure 19 / Table 7)
-// ---------------------------------------------------------------------------
+// ----------------------------------------------------------------------------
+// C-PHY burst 结构常量（TX 发送序列与 RX 判据共用，集中一处消除两份硬编码）。
+// 注意：Flip 符号在线上是 1xx（bits[1:0] 无意义），TX 侧用 *_FLIP_SYM 的值发送，
+//       RX 侧判据一律用 sym[2]（flip 位）。
+localparam int         CPHY_PREAMBLE_SYM_N = 14;   // Preamble 总 UI：t3-PREBEGIN 7 + t3-PREEND 7（规范最小 14 UI）
+localparam logic [2:0] CPHY_PREAMBLE_SYM   = 3'd3; // Preamble symbol（rotation）
+localparam logic [2:0] CPHY_SYNC_SYM       = 3'd3; // Sync 首尾 rotation symbol
+localparam int         CPHY_SYNC_FLIP_N    = 5;    // Sync 中间 Flip 个数
+localparam logic [2:0] CPHY_SYNC_FLIP_SYM  = 3'd4; // TX 侧 Sync/Post 发送的 Flip symbol 值
+localparam int         CPHY_SYNC_WIN       = 6;    // RX Sync 滑窗深：5 个 flip + 尾随 sym==3（docs/04 §5.6.3）
+localparam int         CPHY_POST_SYM_N     = 7;    // Post symbol 个数
+localparam logic [2:0] CPHY_POST_SYM       = 3'd4; // Post symbol（线上 Flip 1xx）
+
 // region = w[15:10] -> flip 掩码 (bit k=1 表示 symbol k 为 Flip 符号)
 function automatic logic [6:0] mipi_csi_cphy_flip_by_region(input logic [5:0] region);
     case (region) inside
