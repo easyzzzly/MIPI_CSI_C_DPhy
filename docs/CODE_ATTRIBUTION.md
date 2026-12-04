@@ -1,0 +1,13 @@
+# 代码贡献记录（CODE_ATTRIBUTION）
+
+> 按里程碑记录各模块的主要贡献者与角色。模型路由：GLM-5.3 = zai-coding-cn/glm-5.3；DeepSeek = deepseek-account 路由；Kimi K3.1 Pro / MiniMax-M3 为评审子智能体路由。
+
+| 里程碑 / 工作 | 贡献者 | 说明 |
+| --- | --- | --- |
+| 架构 / 契约 / 集成 / 终审 | Lead（DeepSeek 账号路由） | 冻结契约、集成合并、最终回归与验收 |
+| M2 初版编码 | Lead（DeepSeek） | packetizer / parser / lane_map / dphy_tx / dphy_rx / driver / monitor / tests + sync 字修复 |
+| M2 评审修复 round1 / round2 | GLM-5.3（coder-glm） | debug per-lane 数组、RX LP/状态机、stats 汇总、时钟半周期、dt_is_short、帧/包合法性、RM ECC/CRC 独立重算、merge 越界保护、四态采样+isunknown、2/4 lane 尾字节不齐 |
+| 评审（位级正确性） | Kimi K3.1 Pro | M2 位级正确性评审 |
+| 评审（分层 / debug 信号 / 可读性） | GLM-5.3 | M2 结构与可读性评审 |
+| 评审（测试完备性 / 规范符合性） | MiniMax-M3 | M2 测试完备性与规范符合性评审 |
+| M1 遗留 | 按 PLAN_HANDOFF §2 | defs/algo 由智谱 GLM-5.3 生成（DeepSeek 修 2 个 bug）；tc_spec_vectors 由 MiniMax-M3/GLM 生成（DeepSeek 修 4 个 bug）；Kimi 评审抓到 1 个真 bug |

@@ -13,4 +13,9 @@ package tc_pkg;
     `include "tc_extra_actual_negative.sv"
     // M1：规范测试向量自检（CRC16 / 包头 ECC / C-PHY 16<->7 映射）
     `include "tc_spec_vectors.sv"
+    // M2：D-PHY 线级自环（1/2/4 lane）+ 完整帧格式
+    `include "tc_dphy_loopback.sv"
+    `include "tc_dphy_loopback_2lane.sv"
+    `include "tc_dphy_loopback_4lane.sv"
+    `include "tc_frame_formats.sv"
 endpackage

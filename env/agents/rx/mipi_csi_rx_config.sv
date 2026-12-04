@@ -4,6 +4,8 @@ class mipi_csi_rx_config extends uvm_object;
     mipi_csi_access_e access_mode = MIPI_CSI_LANE;
     int unsigned lane_count = 1;
     int unsigned trio_count = 1;
+    bit en_phy = 1'b0;
+    longint unsigned ui_ps = 1000;
     virtual mipi_csi_rx_if vif;
 
     `uvm_object_utils(mipi_csi_rx_config)

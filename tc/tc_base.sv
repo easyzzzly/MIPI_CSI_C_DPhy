@@ -3,6 +3,9 @@ class tc_base extends uvm_test;
     mipi_csi_tx_config tx_cfg;
     mipi_csi_rx_config rx_cfg;
     int unsigned arch_item_count = 4;
+    bit en_phy = 1'b0;              // 1=线级自环（phy_fun）
+    int unsigned lane_count = 1;
+    longint unsigned ui_ps = 1000;
 
     `uvm_component_utils(tc_base)
 
@@ -12,11 +15,17 @@ class tc_base extends uvm_test;
 
     function void build_phase(uvm_phase phase);
         super.build_phase(phase);
-        uvm_top.set_timeout(50us, 0);
+        uvm_top.set_timeout(1000us, 0);
         tx_cfg = mipi_csi_tx_config::type_id::create("tx_cfg");
         tx_cfg.is_active = UVM_ACTIVE;
+        tx_cfg.en_phy = en_phy;
+        tx_cfg.lane_count = lane_count;
+        tx_cfg.ui_ps = ui_ps;
         rx_cfg = mipi_csi_rx_config::type_id::create("rx_cfg");
         rx_cfg.is_active = UVM_PASSIVE;
+        rx_cfg.en_phy = en_phy;
+        rx_cfg.lane_count = lane_count;
+        rx_cfg.ui_ps = ui_ps;
         uvm_config_db#(mipi_csi_tx_config)::set(this, "env.tx_agent", "cfg", tx_cfg);
         uvm_config_db#(mipi_csi_rx_config)::set(this, "env.rx_agent", "cfg", rx_cfg);
         env = mipi_csi_env::type_id::create("env", this);
@@ -27,6 +36,7 @@ class tc_base extends uvm_test;
         uvm_top.print_topology();
     endfunction
 
+    // base_fun 架构路径（M1 兼容）：seq 发送 + 手动注入 actual item
     task send_arch_items(bit inject_error = 0);
         mipi_csi_arch_seq seq;
         mipi_csi_item actual_item;
@@ -42,6 +52,11 @@ class tc_base extends uvm_test;
             for (int unsigned j = 0; j < actual_item.payload.size(); j++) begin
                 actual_item.payload[j] = (seq.base_id + i + j) & 8'hff;
             end
+            // 显式字段（不靠默认值巧合），与 payload.size()==4 一致
+            actual_item.vc = 4'd0;
+            actual_item.dt = DT_RAW8;
+            actual_item.pkt_kind = MIPI_CSI_LONG_PKT;
+            actual_item.wc = 16'd4;
             if (inject_error && i == 2) begin
                 actual_item.payload[1] ^= 8'h01;
             end
@@ -52,8 +67,23 @@ class tc_base extends uvm_test;
                 wait (env.checker.matched_count + env.checker.mismatch_count == arch_item_count);
             end
             begin
-                #2us;
+                #200us;
                 `uvm_fatal("TC_BASE", "Timeout waiting for architecture checker")
+            end
+        join_any
+        disable fork;
+    endtask
+
+    // phy 模式：等待 checker 消费完 expected_total 个包
+    task wait_checker_done(int unsigned expected_total);
+        fork
+            begin
+                wait (env.checker.matched_count + env.checker.mismatch_count == expected_total);
+            end
+            begin
+                #500us;
+                `uvm_fatal("TC_BASE", $sformatf("Timeout waiting for checker: matched=%0d mismatch=%0d expected_total=%0d",
+                    env.checker.matched_count, env.checker.mismatch_count, expected_total))
             end
         join_any
         disable fork;
@@ -80,6 +110,9 @@ class tc_base extends uvm_test;
         uvm_report_server report_server;
         super.report_phase(phase);
         report_server = get_report_server();
+        `uvm_info("TC_BASE", $sformatf("Checker stats: matched=%0d mismatch=%0d expected=%0d actual=%0d",
+            env.checker.matched_count, env.checker.mismatch_count,
+            env.checker.expected_count, env.checker.actual_count), UVM_NONE)
         if (report_server.get_severity_count(UVM_ERROR) == 0
             && report_server.get_severity_count(UVM_FATAL) == 0) begin
             `uvm_info("TC_RESULT", "TEST PASSED", UVM_NONE)

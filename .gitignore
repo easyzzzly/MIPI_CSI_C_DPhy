@@ -15,3 +15,5 @@ DVEfiles/
 .fsm.sch.verilog.xml
 .env
 *.pem
+__pycache__/
+*.pyc

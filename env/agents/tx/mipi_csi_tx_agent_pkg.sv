@@ -6,6 +6,7 @@ package mipi_csi_tx_agent_pkg;
     typedef uvm_sequencer#(mipi_csi_item) mipi_csi_tx_sequencer;
 
     `include "mipi_csi_tx_config.sv"
+    `include "mipi_csi_dphy_tx.sv"
     `include "mipi_csi_tx_driver.sv"
     `include "mipi_csi_tx_monitor.sv"
     `include "mipi_csi_tx_agent.sv"

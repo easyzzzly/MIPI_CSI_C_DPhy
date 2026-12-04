@@ -36,7 +36,9 @@ DT_RANGES = {
 
 
 def is_short_packet_dt(dt: int) -> bool:
-    return dt <= 0x0F
+    # Aligned with SV mipi_csi_dt_is_short: short = 0x00~0x04 (FS/FE/LS/LE/EoT)
+    # and 0x08~0x0F (Generic Short 1~8); 0x05~0x07 (Reserved) counts as long.
+    return dt <= 0x04 or (0x08 <= dt <= 0x0F)
 
 
 # ---------------------------------------------------------------------------

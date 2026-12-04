@@ -18,4 +18,8 @@ package mipi_csi_common_pkg;
     `include "mipi_csi_algo.svh"
 
     `include "mipi_csi_item.sv"
+    `include "mipi_csi_packetizer.sv"
+    `include "mipi_csi_parser.sv"
+    `include "mipi_csi_lane_map.sv"
+    `include "mipi_csi_stats.sv"
 endpackage

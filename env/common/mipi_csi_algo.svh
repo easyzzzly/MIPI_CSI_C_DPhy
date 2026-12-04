@@ -451,3 +451,15 @@ endfunction
 function automatic int mipi_csi_cphy_filler(input int wc, input int lanes);
     return (wc % 2) + ((lanes - (((wc + 2 + (wc % 2)) / 2) % lanes)) % lanes) * 2;
 endfunction
+
+// ---------------------------------------------------------------------------
+// 5) 数据类型辅助：短包判定 (CSI-2 v4.0.1 Table 10)
+// ---------------------------------------------------------------------------
+function automatic bit mipi_csi_dt_is_short(input logic [5:0] dt);
+    // short = 0x00~0x04、0x08~0x0F；0x05~0x07 (Reserved) 按 long。
+    // 0x00~0x03: FS/FE/LS/LE；0x04: End of Transmission；0x08~0x0B: Generic Short 1~4；
+    // 0x0C~0x0F: Generic Short 5~8。
+    if (dt <= 6'h04) return 1'b1;
+    if (dt >= 6'h08 && dt <= 6'h0F) return 1'b1;
+    return 1'b0;
+endfunction

@@ -8,8 +8,10 @@ module mipi_csi_harness;
     logic rst_n;
     tri dphy_clk_p;
     tri dphy_clk_n;
+    tri dphy_clk_hs_en;
     tri [3:0] dphy_data_p;
     tri [3:0] dphy_data_n;
+    tri [3:0] dphy_data_hs_en;
     tri [2:0] cphy_a;
     tri [2:0] cphy_b;
     tri [2:0] cphy_c;
@@ -20,8 +22,10 @@ module mipi_csi_harness;
         .rst_n(rst_n),
         .dphy_clk_p(dphy_clk_p),
         .dphy_clk_n(dphy_clk_n),
+        .dphy_clk_hs_en(dphy_clk_hs_en),
         .dphy_data_p(dphy_data_p),
         .dphy_data_n(dphy_data_n),
+        .dphy_data_hs_en(dphy_data_hs_en),
         .cphy_a(cphy_a),
         .cphy_b(cphy_b),
         .cphy_c(cphy_c)
@@ -32,8 +36,10 @@ module mipi_csi_harness;
         .rst_n(rst_n),
         .dphy_clk_p(dphy_clk_p),
         .dphy_clk_n(dphy_clk_n),
+        .dphy_clk_hs_en(dphy_clk_hs_en),
         .dphy_data_p(dphy_data_p),
         .dphy_data_n(dphy_data_n),
+        .dphy_data_hs_en(dphy_data_hs_en),
         .cphy_a(cphy_a),
         .cphy_b(cphy_b),
         .cphy_c(cphy_c)
@@ -60,7 +66,7 @@ module mipi_csi_harness;
             "uvm_test_top.env.rx_agent", "vif", rx_vif);
         $fsdbDumpfile(fsdb_file);
         $fsdbDumpvars(0, mipi_csi_harness, "+all");
-        $fsdbDumpMDA(10, mipi_csi_harness);
+        $fsdbDumpMDA(16, mipi_csi_harness);
         run_test();
     end
 endmodule
