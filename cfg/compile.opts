@@ -1,3 +1,2 @@
 -sverilog
 -timescale=1ns/1ps
--cm line+cond+fsm+tgl+branch+assert

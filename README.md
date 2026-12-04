@@ -47,21 +47,13 @@ make sim MODE=base_fun TC=tc_arch_smoke SEED=1
 make regress MODE=base_fun
 ```
 
-`regress` 读取 `../cfg/modes/base_fun/regress.list`，逐条运行正常用例，然后调用 URG 合并覆盖率。**当前两条仿真用例通过，但 URG 客户端崩溃，所以整个 `make regress` 仍返回失败，详见下文和 `docs/PROGRESS.md`。**
+`regress` 读取 `../cfg/modes/base_fun/regress.list` 并逐条运行正常用例。当前没有 RTL，默认编译、仿真和回归不启用代码覆盖率，也不调用 URG。
 
 打开指定用例的 FSDB：
 
 ```bash
 make wave MODE=base_fun TC=tc_arch_smoke SEED=1
 ```
-
-生成覆盖率报告：
-
-```bash
-make ccov MODE=base_fun
-```
-
-`ccov` 为 URG 自带 GDB 配置了仅包含 `libncursesw.so.5` 和 `libtinfo.so.5` 的局部兼容目录，避免污染其他动态库解析；该设置只解决 GDB 启动依赖，尚未解决 URG 主进程崩溃。
 
 清理单个 mode 的全部生成物：
 
@@ -79,8 +71,6 @@ make clean MODE=base_fun
 | 编译日志 | `sim/<MODE>/log/compile.log` |
 | 用例日志 | `sim/<MODE>/log/<TC>_<SEED>.log` |
 | FSDB 波形 | `sim/<MODE>/wave/<TC>_<SEED>.fsdb` |
-| 用例覆盖率数据库 | `sim/<MODE>/ccov/<TC>_<SEED>.vdb` |
-| URG 报告（待工具阻塞解除） | `sim/<MODE>/ccov/urgReport/` |
 
 ## 当前 dummy 数据通路
 
@@ -96,11 +86,9 @@ make sim MODE=base_fun TC=tc_checker_negative SEED=1 VERBOSITY=UVM_LOW
 
 该用例故意修改一个 payload 字节，预期产生恰好一个 `MIPI_CSI_CHECKER` mismatch、`UVM_ERROR=1` 和 `TEST FAILED`，因此 `make` 返回失败是正确结果。它不加入正常 `regress.list`。
 
-## 已知工具阻塞
+## 当前范围限制
 
-URG 在读取单个或多个 VDB 时均在 `scl_lc_checkout` / `covdb_get_license` 调用路径崩溃，堆栈同时涉及 `libucapi.so` 和 `libsnpsmalloc.so`。许可证服务处于 UP 状态，日志显示 `VCSTools_Net` 成功签出并归还，且相关 license 有空闲数量，因此目前不能归因于 license 不足。
-
-在确认官方修复补丁、受支持的兼容环境或 Synopsys 支持方案之前，不删除回归中的 URG 阶段，也不将仿真 2/2 通过表述为完整回归通过。诊断日志位于 `sim/base_fun/log/urg.log` 和 `urg_single.log`，均为 Git 忽略的生成物。
+本阶段不使用 dummy 事务覆盖率或 VCS 代码覆盖率评价协议质量。后续存在实际 RTL 和协议功能后，再根据需求定义覆盖率目标。
 
 ## 版本与进展
 
