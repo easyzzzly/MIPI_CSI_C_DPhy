@@ -1,5 +1,62 @@
 # 开发进展
 
+## M3（2026-12-05）：C-PHY 线级自环 ✅
+
+### 当前状态
+
+完成 C-PHY 线级引擎 cphy_tx / cphy_rx：LP-111/001/000 → 锚点 +x → Preamble → Sync(3,4,4,4,4,4,3) → data → Post 的完整 burst，16↔7 symbol 编解码（复用 M1 algo 纯函数），RX 自同步采样（无时钟）；tx_if / rx_if 扩 2-bit 三线电平 + cphy_hs_en + per-trio debug；tc_cphy_loopback 1/2/3 trio 全部通过。
+
+### 新增/修改
+
+- 引擎（env/agents/{tx,rx}）：mipi_csi_cphy_tx.sv（每 trio：LP 状态机 + 锚点 +x(settle_ui) + Preamble 14UI + Sync + map_word→encode_symbol→state_lines 驱动三线 + Post）、mipi_csi_cphy_rx.sv（自同步采样：本 trio 三线跳变→decode_symbol→7-symbol 组→demap_word；Sync 6 深滑窗判据；EoT 完整性校验 synced/saw_post/组残留；per-trio 错误码 sync/post/no_transition/illegal 均可检出）。
+- 接口：tx_if/rx_if 的 cphy_a/b/c 扩为 [2*NUM_TRIOS-1:0]（每 trio 2bit 电平 0=low/1=mid/2=high），新增 cphy_hs_en[NUM_TRIOS]；debug：cphy_tx/rx_state（标量，trio0 更新）、cphy_tx/rx_word/sym/ws（per-trio unpacked 数组）、cphy_rx_sym_valid；harness 同步扩线宽并连 cphy_hs_en。
+- 序列/测试：mipi_csi_cphy_word_seq（64 region 全遍历 + 边界 0x0000/0xFFFF/0x0001/0xE450，28 flip pattern 全覆盖）；tc_cphy_loopback{,_2trio,_3trio}（word 级自环逐词比对 + synced/saw_post/lane_error 结构性校验 + 2-trio 33/32 尾字不齐断言）。
+- 算法层：mipi_csi_algo.svh 新增 CPHY_* burst 结构常量（PREAMBLE/SYNC/POST，TX 序列与 RX 判据共用一份）。
+
+### 验证证据（VM VCS V-2023.12-SP2 + UVM 1.2）
+
+| 检查项 | 结果 |
+| --- | --- |
+| make compile MODE=phy_fun | 0 error / 0 warning（Verdi KDB） |
+| tc_cphy_loopback（1 trio，65 word） | TEST PASSED，checks=66 mismatches=0 |
+| tc_cphy_loopback_2trio（33/32 尾字不齐 + ceil/floor 断言） | TEST PASSED，checks=66 mismatches=0 |
+| tc_cphy_loopback_3trio（22/22/21） | TEST PASSED，checks=66 mismatches=0 |
+| make regress MODE=phy_fun | 9/9 passed, 0 failed（M2 基线 checks 数不变：134633/3876） |
+| make regress MODE=base_fun | 2/2 passed（老用例零回归） |
+| make negative（checker / extra actual） | 精确签名命中 |
+| synced/saw_post 观测（make sim 默认 UVM_MEDIUM） | 每 trio "sync hit, post hit, error=OK" |
+| 提交 | 2d65640 M3: C-PHY line-level loopback + cphy_tx/rx engines |
+
+### 评审修复
+
+- round1（关键 bug）：C-PHY Flip 符号在线上是 1xx（bits[1:0] 无意义，decode_symbol 恒返回 3'b101）——RX 首版按字面 ==3'd4 匹配 Sync/Post 永不命中（0 word、无错误标志的静默失败）；改为按 flip 位（sym[2]）匹配后 3 个测试全过。
+- round2（9 项）：
+  1. EoT 完整性校验：正常退出必须 synced && saw_post && 组内无残留 symbol（!synced→ERR_CPHY_SYNC、!saw_post/组不完整→ERR_CPHY_POST）；
+  2. per-trio 错误码 lane_error[]（mipi_csi_err_e，首个错误优先）+ lane_synced/lane_saw_post 曝光，ok = 所有 lane_error==OK 且 merge 正常；
+  3. Sync 判据改规范 6 深滑窗：5 个连续 flip + 尾随 sym==3（docs/04 §5.6.3）；
+  4. burst 结构常量集中 mipi_csi_algo.svh（CPHY_*），TX/RX 共用，消除两份硬编码；
+  5. Preamble 7→14 UI（t3-PREBEGIN + t3-PREEND，规范最小 14UI）；锚点 +x 保持 1UI→settle_ui=6 UI 可配（建模 t3-SETTLE）；
+  6. RX 采样事件收窄到本 trio part-select + negedge cphy_hs_en 防挂起（VCS 支持，无需回退）；
+  7. word 序列 64 region 全遍历 + 28 flip pattern 全覆盖 + 边界值叠加（覆盖同 region 的 sweep 位，覆盖数不降）；
+  8. num_words=65：2-trio 33/32 尾字不齐（check_phase 断言 ceil/floor）；
+  9. 注释/契约引用 §4.1→§5.1/§5.2（§4.1 是 16→7 映射，burst 序列在 §5.1/§5.2）。
+
+### 推迟到 M4
+
+- CSI-2 包→C-PHY word 打包 + filler（mipi_csi_cphy_filler 已在 M1 验证，待接线）；
+- C-PHY 引擎进 agent（driver/monitor 的 C-PHY 数据通路）；
+- trio_count 接线（cfg→engine）。
+
+### 推迟到 M5
+
+- NO_TRANSITION 看门狗 / 采样超时；
+- C-PHY 负向注入（0x60 非法组 / NO_TRANSITION / Post 缺失 / Sync 缺失）；
+- C-PHY 时序检查（ns + UI 两套计数）；
+- covergroup（6 wire state / 30 跳变 / 28 region）；
+- per-trio skew 测试、odd ui_ps 测试。
+
+---
+
 ## M2（2026-12-05）：D-PHY + CSI-2 线级自环 ✅
 
 ### 当前状态

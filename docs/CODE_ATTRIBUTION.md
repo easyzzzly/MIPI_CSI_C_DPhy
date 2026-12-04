@@ -7,6 +7,10 @@
 | 架构 / 契约 / 集成 / 终审 | Lead（DeepSeek 账号路由） | 冻结契约、集成合并、最终回归与验收 |
 | M2 初版编码 | Lead（DeepSeek） | packetizer / parser / lane_map / dphy_tx / dphy_rx / driver / monitor / tests + sync 字修复 |
 | M2 评审修复 round1 / round2 | GLM-5.3（coder-glm） | debug per-lane 数组、RX LP/状态机、stats 汇总、时钟半周期、dt_is_short、帧/包合法性、RM ECC/CRC 独立重算、merge 越界保护、四态采样+isunknown、2/4 lane 尾字节不齐 |
+| M3 初版编码 + 评审修复 round1 / round2 | GLM-5.3（coder-glm） | cphy_tx/rx 引擎、接口/harness 扩展、word 序列与 3 个 loopback 用例；Flip 1xx 线上语义的 sync/post 匹配修复；EoT 完整性校验 + per-trio 错误码、6 深滑窗 sync 判据、preamble 14UI / settle 6UI、part-select 事件 + 防挂起、64 region/28 flip pattern 覆盖、33/32 尾字不齐 |
+| M3 契约 / 决策 / 终审 | Lead（DeepSeek） | m3 契约冻结、两轮评审汇总去重定稿、集成提交（2d65640）与最终回归验收 |
+| M3 评审（位级正确性） | Kimi K3.1 Pro | C-PHY 线级位级正确性评审 |
+| M3 评审（测试完备性 / 规范符合性） | MiniMax-M3 | M3 测试完备性与规范符合性评审 |
 | 评审（位级正确性） | Kimi K3.1 Pro | M2 位级正确性评审 |
 | 评审（分层 / debug 信号 / 可读性） | GLM-5.3 | M2 结构与可读性评审 |
 | 评审（测试完备性 / 规范符合性） | MiniMax-M3 | M2 测试完备性与规范符合性评审 |
