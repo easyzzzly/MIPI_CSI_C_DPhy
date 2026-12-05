@@ -15,6 +15,9 @@
 | M4 契约 / 决策 / 终审 | Lead（DeepSeek） | m4 契约冻结、两轮评审汇总去重定稿、集成提交（e87b892）与最终回归验收 |
 | M4 评审（位级 / 时序正确性） | Kimi K3.1 Pro | PPI 握手与数据通路位级/时序正确性评审 |
 | M4 评审（测试完备性 / 规范符合性） | MiniMax-M3 | M4 测试完备性与规范符合性评审 |
+| M5 Phase 1 初版编码 + 修复 | GLM-5.3（coder-glm） | 注入 helper + 配置接线 + C-PHY 四种线级注入 + RX 看门狗 + stub stall + 8 个负向用例与 negative2 签名机制 + tc_ppi_stall；过程修复：负向基类重复定义、tc_err_wc 签名条件（trail 零字节致 crc 巧合通过）、tc_err_cphy 基类缺 trio_count |
+| M5 Phase 1 VCX 位映射 bug 修复 | Lead（DeepSeek）复核 / GLM-5.3 落地 | Lead 复核发现 pos 24/25 按 pos%8 误翻 ECC 字段（status=2 校验位错而非 VCX 数据位错）；特判 bytes[3][6+(pos-24)] 落地并复验 |
+| M5 Phase 1 契约 / 决策 / 终审 | Lead（DeepSeek） | m5_phase1 契约冻结、评审汇总、集成提交（d3b8425）与最终回归验收 |
 | 评审（位级正确性） | Kimi K3.1 Pro | M2 位级正确性评审 |
 | 评审（分层 / debug 信号 / 可读性） | GLM-5.3 | M2 结构与可读性评审 |
 | 评审（测试完备性 / 规范符合性） | MiniMax-M3 | M2 测试完备性与规范符合性评审 |

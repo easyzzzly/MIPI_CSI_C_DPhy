@@ -9,7 +9,16 @@
 //   pos 0..7   = bytes[0] DI 位 0..7
 //   pos 8..15  = bytes[1] WC 低字节位 0..7
 //   pos 16..23 = bytes[2] WC 高字节位 0..7
-//   pos 24..25 = bytes[3][7:6] VCX
+//   pos 24..25 = bytes[3][6 + (pos-24)] VCX[0]/VCX[1]（注意是 VCX 字段而非 ECC 字段）
+function automatic void flip_header_bit(ref logic [7:0] bytes[], input int unsigned pos);
+    if (pos <= 23) begin
+        bytes[pos/8][pos%8] ^= 1'b1;
+    end else if (pos <= 25) begin
+        // VCX：bytes[3][7:6]；若按 pos%8 会翻到 ECC 字段（status=2 校验位错），特判纠正
+        bytes[3][6 + (pos-24)] ^= 1'b1;
+    end
+endfunction
+
 function automatic void mipi_csi_inject_packet(input mipi_csi_err_inject_cfg cfg,
                                                 ref logic [7:0] bytes[]);
     logic [15:0] wc;
@@ -25,13 +34,13 @@ function automatic void mipi_csi_inject_packet(input mipi_csi_err_inject_cfg cfg
 
     // ---- ECC：翻转 26-bit 包头中的数据位（pos 0..25，见上方位映射）----
     //      单处翻转 -> RX 单比特可纠（status=1）；两处翻转 -> status=3 不可纠
-    //      （ecc_bit_pos1 == 0 表示第二处未使用）
+    //      （ecc_bit_pos1 == 0 表示第二处未使用；pos 24/25 走 VCX 特判）
     if (cfg.ecc_en) begin
         if (cfg.ecc_bit_pos0 <= 5'd25) begin
-            bytes[cfg.ecc_bit_pos0/8][cfg.ecc_bit_pos0%8] ^= 1'b1;
+            flip_header_bit(bytes, cfg.ecc_bit_pos0);
         end
         if (cfg.ecc_bit_pos1 != 5'd0 && cfg.ecc_bit_pos1 <= 5'd25) begin
-            bytes[cfg.ecc_bit_pos1/8][cfg.ecc_bit_pos1%8] ^= 1'b1;
+            flip_header_bit(bytes, cfg.ecc_bit_pos1);
         end
     end
 

@@ -1,5 +1,50 @@
 # 开发进展
 
+## M5 Phase 1（2026-12-05）：错误注入 + 负向用例 ✅
+
+### 当前状态
+
+mipi_csi_err_inject_cfg 接入 tx_config/rx_config/tc_base/driver；包级注入（CRC payload 位翻转 / ECC 1&2bit 包头位翻转 / WC 篡改，M5 收尾补修 pos24/25 的 VCX 位映射特判）；C-PHY 线级注入（NO_TRANSITION + RX 看门狗 / 0x60 非法 flip 组 / sync 破坏 / post 缺失）；PPI stall 反压（stub STALL_CLKS + plusarg）；新增 env/common/mipi_csi_inject.sv helper 与 make negative2 签名目标。
+
+### 新增/修改
+
+- 注入配置接线：tx/rx_config.err_inject（默认全 0）、tc_base.err_inject 透传、driver 在 pktz.build 后调 mipi_csi_inject_packet（LANE/PPI 通用，只改 bytes 不碰 item，RM 期望不受影响）。
+- 包级注入（mipi_csi_inject.sv）：crc_en 翻 payload 位（CRC 字段不动）、ecc_en 翻 26-bit 包头位（pos0/pos1；pos 24/25 特判 VCX bytes[3][7:6]，避免误翻 ECC 字段）、wc_en 篡改 WC 字段。
+- C-PHY 线级注入（cphy_tx 构造加 err_inject 参）：notrans（数据期第 N 符号重复 wire state）、illegal（word 0 换 flip=7'h60 双翻转）、sync（flip 位改 3）、post（跳过收尾）。
+- C-PHY RX 看门狗（cphy_rx）：数据期每符号 fork join_any（三线跳变 vs 1.5*UI 超时）+ disable fork；>1.5 UI 无跳变 -> ERR_CPHY_NO_TRANSITION；锚点期（settle 静态）不开狗防误报。
+- PPI stall（phy_stub）：STALL_CLKS 参数 + 运行时 +PPI_STALL_CLKS 覆盖；ACTIVE 前 N 拍 TxReadyHS 拉低（数据保持不采样），验证 ppi_tx 按 ready 保持/推进不丢数据。
+- 负向用例：tc_err_crc / tc_err_ecc_1bit / tc_err_ecc_2bit / tc_err_wc（D-PHY LANE 单包注入 + checker/stats 精确断言 + INJECT HIT 签名）；tc_err_cphy_notrans / _illegal / _sync / _post（直驱引擎 + lane_error 断言）；正向 tc_ppi_stall（进回归）。sim/Makefile 新增 negative2 目标（TEST FAILED + 精确 UVM_ERROR 计数 + 签名 grep）。
+
+### 验证证据（VM VCS V-2023.12-SP2 + UVM 1.2）
+
+| 检查项 | 结果 |
+| --- | --- |
+| make compile MODE=phy_fun | 0 error / 0 warning（Verdi KDB，含 VCX 修复后复验） |
+| tc_err_crc | EXPECTED FAIL，INJECT HIT MIPI_CSI_ERR_CRC_DATA（2 UVM_ERROR） |
+| tc_err_ecc_1bit | EXPECTED FAIL，INJECT HIT MIPI_CSI_ERR_ECC_CORRECTED（2） |
+| tc_err_ecc_2bit | EXPECTED FAIL，INJECT HIT MIPI_CSI_ERR_ECC_UNCORRECTABLE（2） |
+| tc_err_wc | EXPECTED FAIL，INJECT HIT MIPI_CSI_ERR_WC_RANGE（2） |
+| tc_err_cphy_notrans | EXPECTED FAIL，INJECT HIT MIPI_CSI_ERR_CPHY_NO_TRANSITION（1，看门狗命中） |
+| tc_err_cphy_illegal | EXPECTED FAIL，INJECT HIT MIPI_CSI_ERR_CPHY_ILLEGAL_SYMBOL（1） |
+| tc_err_cphy_sync | EXPECTED FAIL，INJECT HIT MIPI_CSI_ERR_CPHY_SYNC（1） |
+| tc_err_cphy_post | EXPECTED FAIL，INJECT HIT MIPI_CSI_ERR_CPHY_POST（1） |
+| tc_ppi_stall（+PPI_STALL_CLKS=5 反压） | PASS，checker matched=12 mismatch=0（反压无丢字） |
+| make regress MODE=phy_fun | 14/14 passed, 0 failed（看门狗未误伤 M3 测试） |
+| make regress MODE=base_fun | 2/2 passed（老用例零回归） |
+| make negative（base checker / extra actual） | 精确签名命中 |
+| 提交 | d3b8425 M5 phase1: error injection + 9 negative/stall cases |
+
+### 推迟到 Phase 2
+
+- 时序检查器（D-PHY/C-PHY ns+UI 两套计数）；
+- covergroup（6 wire state/30 跳变/28 region/DT/VC/WC）、SVA；
+- stats/debug 汇总、多种子回归；
+- 负向用例进回归流水线；
+- D-PHY clock lane 建模、C-PHY filler 打包、PPI 与线级引擎串联；
+- VCX 注入测试（pos 24/25，位映射已修，测试待补）。
+
+---
+
 ## M4（2026-12-05）：PPI 通路（HS 数据自环）✅
 
 ### 当前状态
