@@ -79,6 +79,9 @@ class mipi_csi_cphy_rx;
 
     // 单 trio 采样（自同步，无时钟）。
     // debug：word/sym/ws/sym_valid 每 trio 更新自己；cphy_rx_state 标量由 trio0 更新。
+    // M5 Phase1 看门狗：数据期用"线网跳变 vs 超时"竞争（fork join_any），
+    //   >1.5 UI 无跳变（同 state 连发/挂起）-> ERR_CPHY_NO_TRANSITION。
+    //   锚点期（settle 多 UI 静态）只等跳变、不开看门狗，避免误报。
     task automatic sample_trio(int unsigned trio);
         logic [5:0]  levels;
         logic [2:0]  prev_ws;
@@ -91,6 +94,8 @@ class mipi_csi_cphy_rx;
         bit legal;
         bit synced;
         bit saw_post;
+        bit seen_first_trans;   // 已见到首个线网跳变（此后才开看门狗）
+        bit wd_timed_out;       // 看门狗超时标志
         int unsigned sym_cnt;
         int unsigned k;
 
@@ -116,14 +121,37 @@ class mipi_csi_cphy_rx;
         sym_cnt = 0;
         synced = 1'b0;
         saw_post = 1'b0;
+        seen_first_trans = 1'b0;
 
         forever begin
-            // 事件收窄到本 trio 的三线 part-select；hs_en 下降加入敏感表防挂起。
-            // 三线在同一时间步同时跳变，等 1ps 让本 trio 三线全部落定再采样。
-            @(vif.cphy_a[2*trio +: 2] or vif.cphy_b[2*trio +: 2]
-              or vif.cphy_c[2*trio +: 2] or negedge vif.cphy_hs_en[trio]);
+            wd_timed_out = 1'b0;
+            if (!seen_first_trans) begin
+                // 锚点期（settle，多 UI 静态）：只等线网跳变 / hs_en 下降，不开看门狗
+                @(vif.cphy_a[2*trio +: 2] or vif.cphy_b[2*trio +: 2]
+                  or vif.cphy_c[2*trio +: 2] or negedge vif.cphy_hs_en[trio]);
+            end else begin
+                // 数据期：本 trio 三线跳变 vs 看门狗（>1.5 UI 无跳变）竞争
+                fork : wd_race
+                    begin : wd_event
+                        @(vif.cphy_a[2*trio +: 2] or vif.cphy_b[2*trio +: 2]
+                          or vif.cphy_c[2*trio +: 2] or negedge vif.cphy_hs_en[trio]);
+                    end
+                    begin : wd_timer
+                        #((ui_ps + ui_ps/2) * 1ps);
+                        wd_timed_out = 1'b1;
+                    end
+                join_any
+                disable fork;
+            end
+            seen_first_trans = 1'b1;
+            // 三线在同一时间步同时跳变，等 1ps 让本 trio 三线全部落定再采样
             #(1 * 1ps);
             if (!vif.cphy_hs_en[trio]) break;   // HS 结束（TX 回 LP-111）
+            if (wd_timed_out) begin
+                // 看门狗：约 2 UI 内本 trio 三线无变化（同 state 连发或挂起）
+                set_err(trio, MIPI_CSI_ERR_CPHY_NO_TRANSITION);
+                break;
+            end
             levels = {vif.cphy_a[2*trio +: 2], vif.cphy_b[2*trio +: 2], vif.cphy_c[2*trio +: 2]};
             cur_ws = mipi_csi_cphy_lines_to_state(levels, legal);
             if (!legal) begin

@@ -53,6 +53,9 @@ class mipi_csi_tx_driver extends uvm_driver#(mipi_csi_item);
                 || (cfg.en_phy && cfg.access_mode == MIPI_CSI_LANE && cfg.phy_type == MIPI_CSI_DPHY)) begin
                 // 先打包再发 accepted_ap：出去的 item 已含 ecc/crc/header（RM 独立重算交叉校验）
                 pktz.build(req, bytes);
+                // M5 Phase1：包级注入（CRC/ECC/WC）。只改 bytes、不碰 item——
+                // RM 期望不受影响，checker 端可抓到 mismatch
+                mipi_csi_inject_packet(cfg.err_inject, bytes);
             end
             accepted_ap.write(req);
             if (cfg.access_mode == MIPI_CSI_PPI) begin

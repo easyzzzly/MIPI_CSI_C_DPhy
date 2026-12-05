@@ -6,6 +6,7 @@ MODE ?= base_fun
 TC ?= tc_arch_smoke
 SEED ?= 1
 VERBOSITY ?= UVM_MEDIUM
+PPI_STALL_CLKS ?= 0
 
 ROOT_DIR := $(abspath $(CURDIR)/..)
 include $(ROOT_DIR)/cfg/vcs.mk
@@ -25,7 +26,7 @@ VCS_FLAGS += -f $(ROOT_DIR)/cfg/modes/$(MODE)/compile.opts
 VCS_FLAGS += -f $(ROOT_DIR)/cfg/modes/$(MODE)/macros.f
 VCS_FLAGS += -f $(ROOT_DIR)/cfg/filelist.f
 
-.PHONY: all compile sim regress negative wave clean help
+.PHONY: all compile sim regress negative negative2 wave clean help
 
 all: compile sim
 
@@ -38,7 +39,7 @@ sim:
 	@test -x $(EXEC_DIR)/simv || { echo "Missing $(EXEC_DIR)/simv; run make compile MODE=$(MODE)"; exit 1; }
 	@mkdir -p $(LOG_DIR) $(WAVE_DIR)
 	@cd $(EXEC_DIR) && ./simv +UVM_TESTNAME=$(TC) +UVM_VERBOSITY=$(VERBOSITY) \
-		+ntb_random_seed=$(SEED) +FSDB_FILE=$(WAVE_FILE) -l $(SIM_LOG); \
+		+ntb_random_seed=$(SEED) +FSDB_FILE=$(WAVE_FILE) +PPI_STALL_CLKS=$(PPI_STALL_CLKS) -l $(SIM_LOG); \
 		rc=$$?; \
 		if [[ $$rc -ne 0 ]]; then exit $$rc; fi; \
 		if ! grep -q "TEST PASSED" $(SIM_LOG); then echo "No PASS marker: $(SIM_LOG)"; exit 1; fi; \
@@ -80,6 +81,31 @@ negative:
 	fi
 	@echo "EXPECTED FAIL: $(NEGATIVE_TC) seed=$(SEED) has the correct error signature"
 
+# M5 Phase1：注入类负向用例（TEST FAILED + 精确 UVM_ERROR 计数 + INJECT HIT 签名）
+negative2:
+	@rc=0; $(MAKE) --no-print-directory sim MODE=$(MODE) TC=$(NEGATIVE_TC) SEED=$(SEED) VERBOSITY=UVM_LOW || rc=$$?; \
+	if [[ $$rc -eq 0 ]]; then echo "Negative test unexpectedly passed: $(NEGATIVE_TC)"; exit 1; fi; \
+	case "$(NEGATIVE_TC)" in \
+		tc_err_crc) sig="INJECT HIT MIPI_CSI_ERR_CRC_DATA"; exp=2;; \
+		tc_err_ecc_1bit) sig="INJECT HIT MIPI_CSI_ERR_ECC_CORRECTED"; exp=2;; \
+		tc_err_ecc_2bit) sig="INJECT HIT MIPI_CSI_ERR_ECC_UNCORRECTABLE"; exp=2;; \
+		tc_err_wc) sig="INJECT HIT MIPI_CSI_ERR_WC_RANGE"; exp=2;; \
+		tc_err_cphy_notrans) sig="INJECT HIT MIPI_CSI_ERR_CPHY_NO_TRANSITION"; exp=1;; \
+		tc_err_cphy_illegal) sig="INJECT HIT MIPI_CSI_ERR_CPHY_ILLEGAL_SYMBOL"; exp=1;; \
+		tc_err_cphy_sync) sig="INJECT HIT MIPI_CSI_ERR_CPHY_SYNC"; exp=1;; \
+		tc_err_cphy_post) sig="INJECT HIT MIPI_CSI_ERR_CPHY_POST"; exp=1;; \
+		*) echo "Unknown negative2 test: $(NEGATIVE_TC)"; exit 1;; \
+	esac; \
+	if ! grep -q "TEST FAILED" $(NEGATIVE_LOG) || grep -q "TEST PASSED" $(NEGATIVE_LOG); then \
+		echo "Incorrect negative result marker: $(NEGATIVE_LOG)"; exit 1; fi; \
+	if ! grep -Eq "^UVM_ERROR[[:space:]]*:[[:space:]]*$$exp[[:space:]]*$$" $(NEGATIVE_LOG); then \
+		echo "Negative test must have exactly $$exp UVM_ERROR: $(NEGATIVE_LOG)"; exit 1; fi; \
+	if ! grep -Eq "^UVM_FATAL[[:space:]]*:[[:space:]]*0[[:space:]]*$$" $(NEGATIVE_LOG); then \
+		echo "Negative test has an unexpected UVM_FATAL: $(NEGATIVE_LOG)"; exit 1; fi; \
+	if ! grep -q "$$sig" $(NEGATIVE_LOG); then \
+		echo "Missing signature [$$sig]: $(NEGATIVE_LOG)"; exit 1; fi
+	@echo "EXPECTED FAIL: $(NEGATIVE_TC) seed=$(SEED) has the correct error signature"
+
 wave:
 	@test -f $(WAVE_FILE) || { echo "Missing waveform $(WAVE_FILE)"; exit 1; }
 	@cd $(EXEC_DIR) && $(VERDI) -ssf $(WAVE_FILE) -dbdir $(EXEC_DIR)/simv.daidir &
@@ -93,5 +119,7 @@ help:
 	@echo "make sim MODE=base_fun TC=tc_arch_smoke SEED=1"
 	@echo "make regress MODE=base_fun"
 	@echo "make negative MODE=base_fun NEGATIVE_TC=tc_checker_negative SEED=1"
+	@echo "make negative2 MODE=phy_fun NEGATIVE_TC=tc_err_crc SEED=1"
+	@echo "make sim MODE=phy_fun TC=tc_ppi_stall PPI_STALL_CLKS=5"
 	@echo "make wave MODE=base_fun TC=tc_arch_smoke SEED=1"
 	@echo "make clean MODE=base_fun"

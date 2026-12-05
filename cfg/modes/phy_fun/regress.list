@@ -11,3 +11,4 @@ tc_ppi_loopback 1
 tc_ppi_loopback_2lane 1
 tc_ppi_loopback_4lane 1
 tc_ppi_loopback_cphy 1
+tc_ppi_stall 1

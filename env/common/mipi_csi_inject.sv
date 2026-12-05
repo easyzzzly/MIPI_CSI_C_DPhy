@@ -1,0 +1,45 @@
+// ----------------------------------------------------------------------------
+// mipi_csi_inject.sv
+// 用途：包级错误注入（D-PHY / PPI 通用）。在 packetizer.build 之后、发送之前
+//       对字节流做位/字段篡改。只改 bytes、不碰 item 原字段——RM 侧仍独立计算
+//       ecc/crc（期望不受影响），checker 端能抓到 mismatch。
+// 依据：m5_phase1_inject_contract §2；注入位映射 CSI-2 v4.0.1 §9.5（26-bit 包头）。
+// ----------------------------------------------------------------------------
+// 包头 26-bit 数据位映射（ECC 覆盖范围）：
+//   pos 0..7   = bytes[0] DI 位 0..7
+//   pos 8..15  = bytes[1] WC 低字节位 0..7
+//   pos 16..23 = bytes[2] WC 高字节位 0..7
+//   pos 24..25 = bytes[3][7:6] VCX
+function automatic void mipi_csi_inject_packet(input mipi_csi_err_inject_cfg cfg,
+                                                ref logic [7:0] bytes[]);
+    logic [15:0] wc;
+    int unsigned crc_off;
+
+    // ---- CRC：翻转 payload 某位（CRC 字段不动 -> RX crc_ok=0 -> ERR_CRC_DATA）----
+    if (cfg.crc_en && bytes.size() > 4) begin
+        crc_off = 4 + cfg.crc_byte_idx;
+        if (crc_off < bytes.size()) begin
+            bytes[crc_off][cfg.crc_bit_idx % 8] ^= 1'b1;
+        end
+    end
+
+    // ---- ECC：翻转 26-bit 包头中的数据位（pos 0..25，见上方位映射）----
+    //      单处翻转 -> RX 单比特可纠（status=1）；两处翻转 -> status=3 不可纠
+    //      （ecc_bit_pos1 == 0 表示第二处未使用）
+    if (cfg.ecc_en) begin
+        if (cfg.ecc_bit_pos0 <= 5'd25) begin
+            bytes[cfg.ecc_bit_pos0/8][cfg.ecc_bit_pos0%8] ^= 1'b1;
+        end
+        if (cfg.ecc_bit_pos1 != 5'd0 && cfg.ecc_bit_pos1 <= 5'd25) begin
+            bytes[cfg.ecc_bit_pos1/8][cfg.ecc_bit_pos1%8] ^= 1'b1;
+        end
+    end
+
+    // ---- WC：包头 WC 字段加 wc_delta -> RX 长度/校验失配 ----
+    if (cfg.wc_en && bytes.size() >= 4) begin
+        wc = {bytes[2], bytes[1]};
+        wc = wc + 16'(cfg.wc_delta);
+        bytes[1] = wc[7:0];
+        bytes[2] = wc[15:8];
+    end
+endfunction

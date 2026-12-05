@@ -21,12 +21,15 @@ class mipi_csi_cphy_tx;
     longint unsigned t3_prepare_ps;
     longint unsigned t3_exit_ps;
     int unsigned settle_ui = 6;   // 锚点 +x 保持的 UI 数（t3-SETTLE = prepare + 6UI 典型值，可配）
+    mipi_csi_err_inject_cfg err_inject;   // M5 Phase1：线级错误注入（默认全 0=不注入）
 
-    function new(virtual mipi_csi_tx_if vif, longint unsigned ui_ps, int unsigned trio_count);
+    function new(virtual mipi_csi_tx_if vif, longint unsigned ui_ps, int unsigned trio_count,
+                 mipi_csi_err_inject_cfg err_inject);
         mipi_csi_cphy_timing_t t;
         this.vif = vif;
         this.ui_ps = ui_ps;
         this.trio_count = trio_count;
+        this.err_inject = err_inject;
         t = mipi_csi_cphy_timing_default(ui_ps);
         t3_lpx_ps     = t.t3_lpx;
         t3_prepare_ps = t.t3_prepare;
@@ -52,6 +55,7 @@ class mipi_csi_cphy_tx;
         logic [20:0] syms;
         int unsigned i;
         int unsigned k;
+        int unsigned dsym_cnt;   // 数据期符号计数（notrans 注入定位用）
 
         // LP-111（Stop）
         if (trio == 0) vif.cphy_tx_state = CPHY_ST_STOP;
@@ -82,27 +86,57 @@ class mipi_csi_cphy_tx;
         end
 
         // Sync：{3, 5×flip, 3}（s0 先发；常量与 RX 判据共用）
+        // M5 注入 cphy_sync_en：把第 cphy_sync_sym 个 flip 改成 rotation 3 -> RX 找不到 sync
         if (trio == 0) vif.cphy_tx_state = CPHY_ST_SYNC;
         send_sym(trio, prev_ws, CPHY_SYNC_SYM);
         for (k = 0; k < CPHY_SYNC_FLIP_N; k++) begin
-            send_sym(trio, prev_ws, CPHY_SYNC_FLIP_SYM);
+            if (err_inject.cphy_sync_en && (k + 1) == err_inject.cphy_sync_sym) begin
+                send_sym(trio, prev_ws, CPHY_SYNC_SYM);   // 注入：flip 位改 3
+            end else begin
+                send_sym(trio, prev_ws, CPHY_SYNC_FLIP_SYM);
+            end
         end
         send_sym(trio, prev_ws, CPHY_SYNC_SYM);
 
         // Data：每 word map_word -> 7 symbol（s0 先发），1 UI/symbol
+        // M5 注入：
+        //   cphy_notrans_en  = 数据期第 cphy_notrans_ui 个符号重复上一 wire state（同 state 2 UI）
+        //   cphy_illegal_en  = 第 0 个 word 的 7 symbol 换成 flip=cphy_illegal_flip 的组合
+        //                      （如 7'h60：s5+s6 双翻转，无对应 region -> RX demap legal=0）
+        dsym_cnt = 0;
         for (i = 0; i < words.size(); i++) begin
             if (trio == 0) vif.cphy_tx_state = CPHY_ST_DATA;
             vif.cphy_tx_word[trio] = words[i];
-            syms = mipi_csi_cphy_map_word(words[i]);
-            for (k = 0; k < 7; k++) begin
-                send_sym(trio, prev_ws, syms[3*k +: 3]);
+            if (err_inject.cphy_illegal_en && i == 0) begin
+                for (k = 0; k < 7; k++) begin
+                    if (err_inject.cphy_illegal_flip[k]) begin
+                        send_sym(trio, prev_ws, 3'b100);   // Flip（线上 1xx）
+                    end else begin
+                        send_sym(trio, prev_ws, 3'b000);   // rotation（值任意，flip 位才有效）
+                    end
+                    dsym_cnt++;
+                end
+            end else begin
+                syms = mipi_csi_cphy_map_word(words[i]);
+                for (k = 0; k < 7; k++) begin
+                    if (err_inject.cphy_notrans_en && dsym_cnt == err_inject.cphy_notrans_ui) begin
+                        // 注入：本 UI 不换 wire state（同 state 连发 2 UI -> RX 看门狗报 NO_TRANSITION）
+                        sym_period();
+                    end else begin
+                        send_sym(trio, prev_ws, syms[3*k +: 3]);
+                    end
+                    dsym_cnt++;
+                end
             end
         end
 
         // Post：7 × symbol 4（线上 Flip 1xx）
-        if (trio == 0) vif.cphy_tx_state = CPHY_ST_POST;
-        for (i = 0; i < CPHY_POST_SYM_N; i++) begin
-            send_sym(trio, prev_ws, CPHY_POST_SYM);
+        // M5 注入 cphy_post_en：跳过 Post（直接回 LP-111 -> RX 报 POST 缺失）
+        if (!err_inject.cphy_post_en) begin
+            if (trio == 0) vif.cphy_tx_state = CPHY_ST_POST;
+            for (i = 0; i < CPHY_POST_SYM_N; i++) begin
+                send_sym(trio, prev_ws, CPHY_POST_SYM);
+            end
         end
 
         // HS 结束 -> LP-111（t3_exit）

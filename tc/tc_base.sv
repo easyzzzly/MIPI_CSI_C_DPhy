@@ -9,11 +9,13 @@ class tc_base extends uvm_test;
     int unsigned lane_count = 1;
     longint unsigned ui_ps = 1000;
     bit ppi_enable = 1'b1;          // M4：PPI Enable 配置级驱动（不逐 burst 翻转）
+    mipi_csi_err_inject_cfg err_inject;   // M5：错误注入配置（默认全 0=不注入）
 
     `uvm_component_utils(tc_base)
 
     function new(string name, uvm_component parent);
         super.new(name, parent);
+        err_inject = mipi_csi_err_inject_cfg_default();
     endfunction
 
     function void build_phase(uvm_phase phase);
@@ -26,6 +28,7 @@ class tc_base extends uvm_test;
         tx_cfg.phy_type = phy_type;
         tx_cfg.lane_count = lane_count;
         tx_cfg.ui_ps = ui_ps;
+        tx_cfg.err_inject = err_inject;
         rx_cfg = mipi_csi_rx_config::type_id::create("rx_cfg");
         rx_cfg.is_active = UVM_PASSIVE;
         rx_cfg.en_phy = en_phy;
@@ -33,6 +36,7 @@ class tc_base extends uvm_test;
         rx_cfg.phy_type = phy_type;
         rx_cfg.lane_count = lane_count;
         rx_cfg.ui_ps = ui_ps;
+        rx_cfg.err_inject = err_inject;
         uvm_config_db#(mipi_csi_tx_config)::set(this, "env.tx_agent", "cfg", tx_cfg);
         uvm_config_db#(mipi_csi_rx_config)::set(this, "env.rx_agent", "cfg", rx_cfg);
         env = mipi_csi_env::type_id::create("env", this);

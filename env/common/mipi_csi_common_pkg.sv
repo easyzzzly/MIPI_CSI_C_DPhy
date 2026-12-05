@@ -22,4 +22,6 @@ package mipi_csi_common_pkg;
     `include "mipi_csi_parser.sv"
     `include "mipi_csi_lane_map.sv"
     `include "mipi_csi_stats.sv"
+    // M5 Phase1：包级错误注入（CRC/ECC/WC）
+    `include "mipi_csi_inject.sv"
 endpackage

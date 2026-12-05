@@ -42,7 +42,7 @@ class tc_cphy_loopback extends tc_base;
         phase.raise_objection(this);
         tx_vif = env.tx_agent.cfg.vif;
         rx_vif = env.rx_agent.cfg.vif;
-        ctx = new(tx_vif, ui_ps, trio_count);
+        ctx = new(tx_vif, ui_ps, trio_count, mipi_csi_err_inject_cfg_default());
         crx = new(rx_vif, ui_ps, trio_count);
 
         // 生成确定性 word 序列（64 region 全覆盖 + 边界值）

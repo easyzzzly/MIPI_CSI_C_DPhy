@@ -29,4 +29,14 @@ package tc_pkg;
     `include "tc_ppi_loopback_2lane.sv"
     `include "tc_ppi_loopback_4lane.sv"
     `include "tc_ppi_loopback_cphy.sv"
+    // M5 Phase1：错误注入负向用例 + PPI stall 正向用例
+    `include "tc_err_crc.sv"
+    `include "tc_err_ecc_1bit.sv"
+    `include "tc_err_ecc_2bit.sv"
+    `include "tc_err_wc.sv"
+    `include "tc_err_cphy_notrans.sv"
+    `include "tc_err_cphy_illegal.sv"
+    `include "tc_err_cphy_sync.sv"
+    `include "tc_err_cphy_post.sv"
+    `include "tc_ppi_stall.sv"
 endpackage
