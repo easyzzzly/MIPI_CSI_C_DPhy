@@ -24,4 +24,9 @@ package tc_pkg;
     `include "tc_cphy_loopback.sv"
     `include "tc_cphy_loopback_2trio.sv"
     `include "tc_cphy_loopback_3trio.sv"
+    // M4：PPI HS 通路自环（D-PHY 字节 / C-PHY word）
+    `include "tc_ppi_loopback.sv"
+    `include "tc_ppi_loopback_2lane.sv"
+    `include "tc_ppi_loopback_4lane.sv"
+    `include "tc_ppi_loopback_cphy.sv"
 endpackage

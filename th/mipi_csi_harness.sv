@@ -33,6 +33,27 @@ module mipi_csi_harness;
         .cphy_hs_en(cphy_hs_en)
     );
 
+    // M4：PPI 理想 PHY 回环桩（VIP=PROTOCOL，stub=PHY）
+    mipi_csi_phy_stub #(
+        .NUM_LANES     (4),
+        .WORD_PS       (8000),    // 8ns 字时钟
+        .PREPARE_CLKS  (4)
+    ) phy_stub_i (
+        .TxRequestHS   (tx_vif.TxRequestHS),
+        .TxWordValidHS (tx_vif.TxWordValidHS),
+        .TxDataHS      (tx_vif.TxDataHS),
+        .TxDataTransferEnHS (tx_vif.TxDataTransferEnHS),
+        .Enable        (tx_vif.Enable),
+        .Stopstate     (tx_vif.Stopstate),
+        .TxWordClkHS   (tx_vif.TxWordClkHS),
+        .TxReadyHS     (tx_vif.TxReadyHS),
+        .RxWordClkHS   (rx_vif.RxWordClkHS),
+        .RxActiveHS    (rx_vif.RxActiveHS),
+        .RxValidHS     (rx_vif.RxValidHS),
+        .RxDataHS      (rx_vif.RxDataHS),
+        .RxSyncHS      (rx_vif.RxSyncHS)
+    );
+
     mipi_csi_rx_if rx_vif (
         .clk(clk),
         .rst_n(rst_n),

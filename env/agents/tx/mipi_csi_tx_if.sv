@@ -18,10 +18,21 @@ interface mipi_csi_tx_if #(
 );
     import mipi_csi_common_pkg::*;
 
-    // PPI 并行侧（M4 用，先保留）
-    logic ppi_valid;
-    logic ppi_ready;
-    logic [PPI_DATA_WIDTH-1:0] ppi_data;
+    // ---- PPI HS 子集（M4；VIP=PROTOCOL，信号名按 D-PHY v2.5 Table 50 / C-PHY v2.1 Table 68）----
+    // 16-bit 字导向：TxDataHS/RxDataHS 每 lane 16 bit。TxWordValidHS/RxValidHS 每 lane
+    // 1 bit，语义随 phy_type：D-PHY=字节有效（用低 8 位，高 8 位 0）；C-PHY=16-bit word 有效。
+    // 小端字节序：D-PHY 低 8 位先发；C-PHY word={b[2n+1],b[2n]}。
+    // NUM_LANES 通用于 D-PHY lane 与 C-PHY trio（PPI 模式不区分）。
+    // 协议驱动（PHY 输入侧；初始值 0 消除 X）：
+    logic [NUM_LANES-1:0]       TxRequestHS = '0;         // 0->1 SoT / 1->0 EoT，仅 Stopstate=1 时拉高
+    logic [NUM_LANES-1:0]       TxWordValidHS = '0;       // 本拍 TxDataHS 有效
+    logic [NUM_LANES-1:0][15:0] TxDataHS = '0;            // 16-bit 数据通路
+    logic [NUM_LANES-1:0]       TxDataTransferEnHS = '1;  // 起始节流（不需要，恒 1）
+    logic                       Enable = 1'b0;            // 协议侧使能（配置级驱动）
+    // 协议采样（PHY 输出侧）：
+    logic [NUM_LANES-1:0]      Stopstate;      // 唯一"PHY 空闲"判据
+    logic                      TxWordClkHS;    // 发送字时钟（PHY 产生，发送 lane 共用一个）
+    logic [NUM_LANES-1:0]      TxReadyHS;      // 本拍 TxDataHS 被 PHY 接收
 
     // ---- 波形可读 debug 状态（TX 引擎驱动，FSDB 可见）----
     mipi_csi_dphy_state_e dphy_tx_state = DPHY_ST_OFF;
@@ -66,9 +77,8 @@ interface mipi_csi_tx_if #(
 
     clocking mon_cb @(posedge clk);
         default input #1step;
-        input ppi_valid;
-        input ppi_ready;
-        input ppi_data;
+        input Stopstate;
+        input TxReadyHS;
     endclocking
 
     modport drv_mp (
@@ -76,7 +86,9 @@ interface mipi_csi_tx_if #(
         inout dphy_clk_p, inout dphy_clk_n, inout dphy_clk_hs_en,
         inout dphy_data_p, inout dphy_data_n, inout dphy_data_hs_en,
         inout cphy_a, inout cphy_b, inout cphy_c, inout cphy_hs_en,
-        output ppi_valid, output ppi_data, input ppi_ready
+        output TxRequestHS, output TxWordValidHS, output TxDataHS,
+        output TxDataTransferEnHS, output Enable,
+        input Stopstate, input TxWordClkHS, input TxReadyHS
     );
 
     modport mon_mp (
@@ -84,6 +96,7 @@ interface mipi_csi_tx_if #(
         clocking mon_cb,
         inout dphy_clk_p, inout dphy_clk_n, inout dphy_clk_hs_en,
         inout dphy_data_p, inout dphy_data_n, inout dphy_data_hs_en,
-        inout cphy_a, inout cphy_b, inout cphy_c
+        inout cphy_a, inout cphy_b, inout cphy_c,
+        input Stopstate, input TxWordClkHS, input TxReadyHS, input TxDataTransferEnHS
     );
 endinterface

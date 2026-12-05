@@ -4,8 +4,11 @@ class tc_base extends uvm_test;
     mipi_csi_rx_config rx_cfg;
     int unsigned arch_item_count = 4;
     bit en_phy = 1'b0;              // 1=线级自环（phy_fun）
+    mipi_csi_access_e access_mode = MIPI_CSI_LANE;   // LANE（线级）/ PPI（M4 协议-PHY 接口）
+    mipi_csi_phy_e phy_type = MIPI_CSI_DPHY;
     int unsigned lane_count = 1;
     longint unsigned ui_ps = 1000;
+    bit ppi_enable = 1'b1;          // M4：PPI Enable 配置级驱动（不逐 burst 翻转）
 
     `uvm_component_utils(tc_base)
 
@@ -19,11 +22,15 @@ class tc_base extends uvm_test;
         tx_cfg = mipi_csi_tx_config::type_id::create("tx_cfg");
         tx_cfg.is_active = UVM_ACTIVE;
         tx_cfg.en_phy = en_phy;
+        tx_cfg.access_mode = access_mode;
+        tx_cfg.phy_type = phy_type;
         tx_cfg.lane_count = lane_count;
         tx_cfg.ui_ps = ui_ps;
         rx_cfg = mipi_csi_rx_config::type_id::create("rx_cfg");
         rx_cfg.is_active = UVM_PASSIVE;
         rx_cfg.en_phy = en_phy;
+        rx_cfg.access_mode = access_mode;
+        rx_cfg.phy_type = phy_type;
         rx_cfg.lane_count = lane_count;
         rx_cfg.ui_ps = ui_ps;
         uvm_config_db#(mipi_csi_tx_config)::set(this, "env.tx_agent", "cfg", tx_cfg);
@@ -34,6 +41,8 @@ class tc_base extends uvm_test;
     function void end_of_elaboration_phase(uvm_phase phase);
         super.end_of_elaboration_phase(phase);
         uvm_top.print_topology();
+        // M4：PPI Enable 配置级驱动（测试开始时置位，不逐 burst 翻转；字段可控制）
+        env.tx_agent.cfg.vif.Enable = ppi_enable;
     endfunction
 
     // base_fun 架构路径（M1 兼容）：seq 发送 + 手动注入 actual item

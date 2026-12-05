@@ -11,3 +11,4 @@
 +incdir+../tc
 ../tc/tc_pkg.sv
 ../th/mipi_csi_harness.sv
+../th/mipi_csi_phy_stub.sv

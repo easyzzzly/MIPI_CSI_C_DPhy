@@ -18,10 +18,15 @@ interface mipi_csi_rx_if #(
 );
     import mipi_csi_common_pkg::*;
 
-    // PPI 并行侧（M4 用，先保留）
-    logic ppi_valid;
-    logic ppi_ready;
-    logic [PPI_DATA_WIDTH-1:0] ppi_data;
+    // ---- PPI HS 子集（M4；VIP=PROTOCOL，PHY 驱动、协议采样）----
+    // 16-bit 字导向：RxDataHS 每 lane 16 bit。无反压（no throttle）：协议必须接收
+    // 每一个 RxValidHS 有效拍。RxValidHS 语义随 phy_type：D-PHY=低 8 位字节有效；
+    // C-PHY=16-bit word 有效。NUM_LANES 通用于 D-PHY lane 与 C-PHY trio。
+    logic [NUM_LANES-1:0]      RxWordClkHS;    // 接收字时钟（规范要求每 lane 一个）
+    logic [NUM_LANES-1:0]      RxActiveHS;     // 正在接收 HS 数据
+    logic [NUM_LANES-1:0]      RxValidHS;      // 本拍 RxDataHS 有效
+    logic [NUM_LANES-1:0][15:0] RxDataHS;      // 16-bit 数据通路
+    logic [NUM_LANES-1:0]      RxSyncHS;       // SoT 后同步完成指示（1 拍）
 
     // ---- 波形可读 debug 状态（RX 引擎驱动，FSDB 可见）----
     mipi_csi_dphy_state_e dphy_rx_state = DPHY_ST_OFF;
@@ -42,9 +47,8 @@ interface mipi_csi_rx_if #(
 
     clocking mon_cb @(posedge clk);
         default input #1step;
-        input ppi_valid;
-        input ppi_ready;
-        input ppi_data;
+        input RxActiveHS;
+        input RxValidHS;
     endclocking
 
     modport drv_mp (
@@ -52,7 +56,7 @@ interface mipi_csi_rx_if #(
         inout dphy_clk_p, inout dphy_clk_n, inout dphy_clk_hs_en,
         inout dphy_data_p, inout dphy_data_n, inout dphy_data_hs_en,
         inout cphy_a, inout cphy_b, inout cphy_c, inout cphy_hs_en,
-        input ppi_valid, input ppi_data, output ppi_ready
+        input RxWordClkHS, input RxActiveHS, input RxValidHS, input RxDataHS, input RxSyncHS
     );
 
     modport mon_mp (
@@ -60,6 +64,7 @@ interface mipi_csi_rx_if #(
         clocking mon_cb,
         inout dphy_clk_p, inout dphy_clk_n, inout dphy_clk_hs_en,
         inout dphy_data_p, inout dphy_data_n, inout dphy_data_hs_en,
-        inout cphy_a, inout cphy_b, inout cphy_c
+        inout cphy_a, inout cphy_b, inout cphy_c,
+        input RxWordClkHS, input RxActiveHS, input RxValidHS, input RxDataHS, input RxSyncHS
     );
 endinterface
