@@ -1,5 +1,58 @@
 # 开发进展
 
+## M4（2026-12-05）：PPI 通路（HS 数据自环）✅
+
+### 当前状态
+
+完成 PPI HS 通路：tx_if/rx_if 换上 Table 50/68 原名的 PPI HS 子集（TxRequestHS / TxWordValidHS / TxDataHS[15:0] / TxDataTransferEnHS / Enable / Stopstate / TxWordClkHS / TxReadyHS + RxWordClkHS / RxActiveHS / RxValidHS / RxDataHS[15:0] / RxSyncHS，16-bit 字导向）；mipi_csi_ppi_tx / mipi_csi_ppi_rx 引擎 + th/mipi_csi_phy_stub 理想 PHY 桩（自由字时钟 + 握手 + 打拍直通）；driver/monitor 按 access_mode=PPI 接线（D-PHY 8-bit 字节装低 8 位 / C-PHY 16-bit word）；tc_ppi_loopback 1/2/4 lane + tc_ppi_loopback_cphy 全部通过。
+
+### 新增/修改
+
+- 引擎（env/agents/{tx,rx}）：mipi_csi_ppi_tx.sv（首字随 TxRequestHS 预载 + 各 lane 按 TxReadyHS 推进/保持；bytes_to_lane_words_dphy / bytes_to_lane_words_cphy 打包辅助）、mipi_csi_ppi_rx.sv（电平敏感布防 + RxSyncHS 检查 + 16-bit 采样；merge_dphy_bytes / merge_cphy_words / words_to_bytes 合并辅助；lane_error/lane_synced 曝光）。
+- PHY 桩（th/）：mipi_csi_phy_stub.sv（同源自由字时钟 WORD_PS；IDLE/PREPARE/ACTIVE/CLOSE 四态握手；Enable 门控；PREPARE_CLKS==0 特判；16-bit 打拍直通）；harness 例化并就近连线。
+- 接口：tx_if/rx_if 的占位 ppi_* 换成 PPI HS 子集（协议驱动/协议采样方向清晰，初始值 0 消除 X；TxDataTransferEnHS 恒 1 不节流）。
+- agent：tx_driver / rx_monitor 新增 access_mode==PPI 分支（D-PHY 字节 / C-PHY word 打包-合并-还原），共用 process_packet（parse + ECC/CRC 完整性 + ap.write）；LANE+CPHY+en_phy 不支持组合 uvm_fatal 早报错。
+- 测试：tc_ppi_loopback{,_2lane,_4lane}（pkt_seq 12 包经 env 全链路 + checker 逐包匹配）、tc_ppi_loopback_cphy（word seq -> RAW8 长包 env 链路 + checker；另自建只读 ppi_rx 旁路逐 word 比对）。
+
+### 验证证据（VM VCS V-2023.12-SP2 + UVM 1.2）
+
+| 检查项 | 结果 |
+| --- | --- |
+| make compile MODE=phy_fun | 0 error / 0 warning（Verdi KDB） |
+| tc_ppi_loopback（D-PHY，1 lane） | TEST PASSED，checker matched=12 mismatch=0 |
+| tc_ppi_loopback_2lane / _4lane（尾字不齐） | TEST PASSED，checker matched=12 mismatch=0 |
+| tc_ppi_loopback_cphy（C-PHY 16-bit word） | TEST PASSED，checks=69 mismatches=0（68 word + 1 字数），checker matched=1 |
+| make regress MODE=phy_fun | 13/13 passed, 0 failed（M1/M2/M3 基线 checks 数不变） |
+| make regress MODE=base_fun | 2/2 passed（老用例零回归） |
+| make negative（checker / extra actual） | 精确签名命中 |
+| 提交 | e87b892 M4: PPI HS loopback (phy_stub + ppi_tx/rx, D-PHY 8-bit / C-PHY 16-bit) |
+
+### 评审修复（两轮）
+
+- round1（关键项）：C-PHY 初版用 8-bit×2 拍传 16-bit word 偏离 PPI 16-bit 语义；TX 只在开始前等一次全 lane ready、未按 ready 逐字推进；RxSyncHS 未采样（同步完成指示丢失不可检）；等全向量 TxReadyHS 会因未用 lane 恒 IDLE 挂起。
+- round2（9 项）：
+  1. 数据通路改 16-bit（TxDataHS/RxDataHS [15:0]，D-PHY 字节装低 8 位、C-PHY 整 word）；
+  2. 首字随 TxRequestHS 预载（request 拉高同时数据/valid 就位）；
+  3. TX 按 ready 推进/保持（TxReadyHS=0 保持数据不变，=1 的采样沿过后才换字；每 lane 独立推进）；
+  4. RX 检查 RxSyncHS（缺失 -> lane_error=ERR_CPHY_SYNC、ok=0）；
+  5. PREPARE_CLKS==0 特判（request 后立即 ACTIVE 不计数）；
+  6. PPI 协议侧信号初始值 0 消除 X（TxDataTransferEnHS 恒 1）；
+  7. Enable 门控（stub：Enable==0 输出回默认 inactive；tc_base 配置级驱动 Enable，不逐 burst 翻转）；
+  8. RX 电平敏感布防（while(!RxActiveHS) 时钟沿轮询，替代沿触发布防）；
+  9. 不支持组合（LANE+CPHY+en_phy）driver/monitor 双侧 uvm_fatal 早报错 + 2/4-lane 覆盖（尾字不齐场景）。
+- 实现期自防的两类竞态（推演验证，未返工）：协议侧 negedge 换字 / posedge 被 PHY 采样；stub NBA 打拍 + RX 同沿阻塞读 = 确定性流水不丢拍。
+
+### 推迟到 M5
+
+- D-PHY clock lane PPI 建模（TxRequestHS/TxReadyHS clock lane 同名不同义）；
+- PPI 时序断言 / covergroup；
+- 看门狗（超时采样）；
+- 负向注入（stall / 非法请求 / 无 sync / partial valid / lane skew）；
+- C-PHY filler 打包规则（mipi_csi_cphy_filler 已验证待接）；
+- PPI 与线级引擎串联（PPI -> 真实 PHY 引擎）。
+
+---
+
 ## M3（2026-12-05）：C-PHY 线级自环 ✅
 
 ### 当前状态

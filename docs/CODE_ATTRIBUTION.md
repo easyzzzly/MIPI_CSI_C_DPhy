@@ -11,6 +11,10 @@
 | M3 契约 / 决策 / 终审 | Lead（DeepSeek） | m3 契约冻结、两轮评审汇总去重定稿、集成提交（2d65640）与最终回归验收 |
 | M3 评审（位级正确性） | Kimi K3.1 Pro | C-PHY 线级位级正确性评审 |
 | M3 评审（测试完备性 / 规范符合性） | MiniMax-M3 | M3 测试完备性与规范符合性评审 |
+| M4 初版编码 + 评审修复 round1 / round2 | GLM-5.3（coder-glm） | ppi_tx/rx 引擎、phy_stub、接口 PPI 子集、driver/monitor 接线、5 个 PPI 用例；16-bit 数据通路、首字预载 + 按 ready 推进、RxSyncHS 检查、PREPARE_CLKS=0 特判、PPI 初始值、Enable 门控、电平布防、不支持组合 fatal、2/4-lane 覆盖 |
+| M4 契约 / 决策 / 终审 | Lead（DeepSeek） | m4 契约冻结、两轮评审汇总去重定稿、集成提交（e87b892）与最终回归验收 |
+| M4 评审（位级 / 时序正确性） | Kimi K3.1 Pro | PPI 握手与数据通路位级/时序正确性评审 |
+| M4 评审（测试完备性 / 规范符合性） | MiniMax-M3 | M4 测试完备性与规范符合性评审 |
 | 评审（位级正确性） | Kimi K3.1 Pro | M2 位级正确性评审 |
 | 评审（分层 / debug 信号 / 可读性） | GLM-5.3 | M2 结构与可读性评审 |
 | 评审（测试完备性 / 规范符合性） | MiniMax-M3 | M2 测试完备性与规范符合性评审 |
