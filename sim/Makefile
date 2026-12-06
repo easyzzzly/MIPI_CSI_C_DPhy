@@ -26,7 +26,7 @@ VCS_FLAGS += -f $(ROOT_DIR)/cfg/modes/$(MODE)/compile.opts
 VCS_FLAGS += -f $(ROOT_DIR)/cfg/modes/$(MODE)/macros.f
 VCS_FLAGS += -f $(ROOT_DIR)/cfg/filelist.f
 
-.PHONY: all compile sim regress negative negative2 wave clean help
+.PHONY: all compile sim regress regress_all negative negative2 wave clean help
 
 all: compile sim
 
@@ -105,6 +105,20 @@ negative2:
 	if ! grep -q "$$sig" $(NEGATIVE_LOG); then \
 		echo "Missing signature [$$sig]: $(NEGATIVE_LOG)"; exit 1; fi
 	@echo "EXPECTED FAIL: $(NEGATIVE_TC) seed=$(SEED) has the correct error signature"
+
+# M5P2a：全量回归（phy_fun + base_fun + 8 个负向签名），任一失败退出非零
+regress_all:
+	@rc=0; \
+	echo "===== regress_all: regress MODE=phy_fun ====="; \
+	$(MAKE) --no-print-directory regress MODE=phy_fun || rc=$?; \
+	echo "===== regress_all: regress MODE=base_fun ====="; \
+	$(MAKE) --no-print-directory regress MODE=base_fun || rc=$?; \
+	for tc in tc_err_crc tc_err_ecc_1bit tc_err_ecc_2bit tc_err_wc tc_err_cphy_notrans tc_err_cphy_illegal tc_err_cphy_sync tc_err_cphy_post; do \
+		echo "===== regress_all: negative2 $tc ====="; \
+		$(MAKE) --no-print-directory negative2 MODE=phy_fun NEGATIVE_TC=$tc SEED=1 || rc=$?; \
+	done; \
+	if [[ $rc -ne 0 ]]; then echo "REGRESS_ALL: FAILED"; exit 1; fi; \
+	echo "REGRESS_ALL: ALL PASSED (phy_fun regress + base_fun regress + 8 negatives)"
 
 wave:
 	@test -f $(WAVE_FILE) || { echo "Missing waveform $(WAVE_FILE)"; exit 1; }

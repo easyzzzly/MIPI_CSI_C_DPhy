@@ -13,6 +13,7 @@ class tc_cphy_loopback extends tc_base;
     int unsigned check_count;
     int unsigned mismatch_count;
     bit capture_ok;
+    mipi_csi_coverage cov;   // M5P2a：线级符号覆盖率
     int unsigned trio_word_cnt[];     // 每 trio 分发到的 word 数（变体用例断言用）
     mipi_csi_err_e lane_error_rc[];   // capture 后复制的 per-trio 错误码
     bit lane_synced_rc[];
@@ -44,6 +45,10 @@ class tc_cphy_loopback extends tc_base;
         rx_vif = env.rx_agent.cfg.vif;
         ctx = new(tx_vif, ui_ps, trio_count, mipi_csi_err_inject_cfg_default());
         crx = new(rx_vif, ui_ps, trio_count);
+        // M5P2a：功能覆盖率（TX/RX 引擎符号级采样，共用一个实例）
+        cov = new();
+        ctx.cov = cov;
+        crx.cov = cov;
 
         // 生成确定性 word 序列（64 region 全覆盖 + 边界值）
         wseq = mipi_csi_cphy_word_seq::type_id::create("wseq");

@@ -14,13 +14,16 @@ class mipi_csi_rx_monitor extends uvm_monitor;
         ap = new("ap", this);
         parser = new();
         lmap = new();
-        stats = mipi_csi_stats::type_id::create("stats");
     endfunction
 
     function void build_phase(uvm_phase phase);
         super.build_phase(phase);
         if (!uvm_config_db#(mipi_csi_rx_config)::get(this, "", "cfg", cfg)) begin
             `uvm_fatal("MIPI_CSI_RX_MONITOR", "Missing RX configuration")
+        end
+        // M5P2a：stats 单例（env 经 config_db 注入；未注入时本地兜底）
+        if (!uvm_config_db#(mipi_csi_stats)::get(this, "", "stats", stats)) begin
+            stats = mipi_csi_stats::type_id::create("stats");
         end
     endfunction
 

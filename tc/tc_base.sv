@@ -10,6 +10,7 @@ class tc_base extends uvm_test;
     longint unsigned ui_ps = 1000;
     bit ppi_enable = 1'b1;          // M4：PPI Enable 配置级驱动（不逐 burst 翻转）
     mipi_csi_err_inject_cfg err_inject;   // M5：错误注入配置（默认全 0=不注入）
+    bit sva_en = 1'b1;                    // M5P2a：SVA 门控（负向用例构造里置 0）
 
     `uvm_component_utils(tc_base)
 
@@ -37,6 +38,10 @@ class tc_base extends uvm_test;
         rx_cfg.lane_count = lane_count;
         rx_cfg.ui_ps = ui_ps;
         rx_cfg.err_inject = err_inject;
+        // M5P2a：SVA 门控经 config_db 到 harness（负向用例构造里置 0；
+        // +SVA_FORCE_ON 可强制开，用于"断言真的能抓违规"演示）
+        if ($test$plusargs("SVA_FORCE_ON")) sva_en = 1'b1;
+        uvm_config_db#(bit)::set(null, "uvm_test_top", "sva_en", sva_en);
         uvm_config_db#(mipi_csi_tx_config)::set(this, "env.tx_agent", "cfg", tx_cfg);
         uvm_config_db#(mipi_csi_rx_config)::set(this, "env.rx_agent", "cfg", rx_cfg);
         env = mipi_csi_env::type_id::create("env", this);
@@ -126,6 +131,9 @@ class tc_base extends uvm_test;
         `uvm_info("TC_BASE", $sformatf("Checker stats: matched=%0d mismatch=%0d expected=%0d actual=%0d",
             env.checker.matched_count, env.checker.mismatch_count,
             env.checker.expected_count, env.checker.actual_count), UVM_NONE)
+        // M5P2a：env stats 单例汇总 + 功能覆盖率报告
+        `uvm_info("TC_BASE", {"ENV stats: ", env.stats.convert2string()}, UVM_NONE)
+        if (env.coverage != null) env.coverage.report("env");
         if (report_server.get_severity_count(UVM_ERROR) == 0
             && report_server.get_severity_count(UVM_FATAL) == 0) begin
             `uvm_info("TC_RESULT", "TEST PASSED", UVM_NONE)

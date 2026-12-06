@@ -38,6 +38,16 @@ module mipi_csi_harness;
         if (ppi_stall_obs) mipi_csi_ppi_stall_observed = 1'b1;
     end
 
+    // M5P2a：SVA 门控（默认 1=开；test 经 config_db 在首个 clk 沿后可关，负向用例置 0）
+    logic sva_en_w = 1'b1;
+    bit sva_cfg;
+    initial begin
+        @(posedge clk);
+        if (uvm_config_db#(bit)::get(null, "uvm_test_top", "sva_en", sva_cfg)) begin
+            sva_en_w = sva_cfg;
+        end
+    end
+
     mipi_csi_tx_if tx_vif (
         .clk(clk),
         .rst_n(rst_n),
@@ -74,6 +84,17 @@ module mipi_csi_harness;
         .RxValidHS     (rx_vif.RxValidHS),
         .RxDataHS      (rx_vif.RxDataHS),
         .RxSyncHS      (rx_vif.RxSyncHS)
+    );
+
+    // M5P2a：协议断言（D-PHY SoT/Sync、C-PHY 线级、PPI 握手；sva_en 门控）
+    mipi_csi_assertions #(
+        .NUM_LANES (4),
+        .NUM_TRIOS (3),
+        .UI_PS     (1000),
+        .SETTLE_UI (6)
+    ) sva_i (
+        .vif   (tx_vif),
+        .sva_en(sva_en_w)
     );
 
     mipi_csi_rx_if rx_vif (

@@ -14,6 +14,7 @@ class tc_err_ecc_2bit extends tc_err_pkt_base;
     function void check_phase(uvm_phase phase);
         super.check_phase(phase);
         if (env.checker.mismatch_count == 1 && env.rx_agent.mon.stats.ecc_bad == 1) begin
+            env.coverage.sample_err(MIPI_CSI_ERR_ECC_UNCORRECTABLE);   // M5P2a：err_cg 采样
             `uvm_info("TC_ERR_ECC_2BIT",
                 "INJECT HIT MIPI_CSI_ERR_ECC_UNCORRECTABLE (mismatch=1, ecc_bad=1)", UVM_NONE)
         end else begin

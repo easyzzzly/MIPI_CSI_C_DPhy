@@ -22,6 +22,8 @@ class mipi_csi_cphy_tx;
     longint unsigned t3_exit_ps;
     int unsigned settle_ui = 6;   // 锚点 +x 保持的 UI 数（t3-SETTLE = prepare + 6UI 典型值，可配）
     mipi_csi_err_inject_cfg err_inject;   // M5 Phase1：线级错误注入（默认全 0=不注入）
+    mipi_csi_coverage cov;               // M5P2a：功能覆盖率（null=不采样，调用方注入）
+    logic [15:0] cur_word;               // M5P2a：采样用当前 word 上下文（数据期=当前 word，其余 0）
 
     function new(virtual mipi_csi_tx_if vif, longint unsigned ui_ps, int unsigned trio_count,
                  mipi_csi_err_inject_cfg err_inject);
@@ -56,6 +58,8 @@ class mipi_csi_cphy_tx;
         int unsigned i;
         int unsigned k;
         int unsigned dsym_cnt;   // 数据期符号计数（notrans 注入定位用）
+
+        cur_word = 16'h0;   // 非 data 期间 word 上下文为 0
 
         // LP-111（Stop）
         if (trio == 0) vif.cphy_tx_state = CPHY_ST_STOP;
@@ -107,6 +111,7 @@ class mipi_csi_cphy_tx;
         for (i = 0; i < words.size(); i++) begin
             if (trio == 0) vif.cphy_tx_state = CPHY_ST_DATA;
             vif.cphy_tx_word[trio] = words[i];
+            cur_word = words[i];   // 覆盖率采样用 word 上下文
             if (err_inject.cphy_illegal_en && i == 0) begin
                 for (k = 0; k < 7; k++) begin
                     if (err_inject.cphy_illegal_flip[k]) begin
@@ -154,6 +159,8 @@ class mipi_csi_cphy_tx;
         vif.cphy_tx_sym[trio] = sym;
         vif.cphy_tx_ws[trio]  = next_ws;
         drive_ws(trio, next_ws);
+        // M5P2a：符号级覆盖率采样（wire state/跳变 + cur_word 的 region/nflip）
+        if (cov != null) cov.sample_cphy(prev_ws, next_ws, cur_word);
         prev_ws = next_ws;
         sym_period();
     endtask

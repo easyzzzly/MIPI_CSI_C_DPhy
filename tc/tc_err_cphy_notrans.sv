@@ -12,6 +12,7 @@ class tc_err_cphy_base extends tc_base;
     int unsigned num_words = 8;
     mipi_csi_err_e lane_error_rc;
     bit capture_ok_rc;
+    mipi_csi_coverage cov;   // M5P2a：线级符号覆盖率 + err_cg 采样
 
     function new(string name, uvm_component parent);
         super.new(name, parent);
@@ -21,6 +22,7 @@ class tc_err_cphy_base extends tc_base;
         lane_count = 1;
         inj = mipi_csi_err_inject_cfg_default();
         exp_code = MIPI_CSI_OK;
+        sva_en = 1'b0;    // M5P2a：负向用例关闭断言（故意违规不误判）
     endfunction
 
     task run_phase(uvm_phase phase);
@@ -41,6 +43,9 @@ class tc_err_cphy_base extends tc_base;
         rx_vif = env.rx_agent.cfg.vif;
         ctx = new(tx_vif, ui_ps, trio_count, inj);
         crx = new(rx_vif, ui_ps, trio_count);
+        cov = new();
+        ctx.cov = cov;
+        crx.cov = cov;
         wseq = mipi_csi_cphy_word_seq::type_id::create("wseq");
         wseq.num_words = num_words;
         wseq.gen_words(words);
@@ -64,6 +69,7 @@ class tc_err_cphy_base extends tc_base;
     function void check_phase(uvm_phase phase);
         super.check_phase(phase);
         if (!capture_ok_rc && lane_error_rc == exp_code) begin
+            cov.sample_err(exp_code);   // M5P2a：err_cg 采样
             `uvm_error(get_type_name(), $sformatf(
                 "EXPECTED FAIL: INJECT HIT %s (lane_error[0] match, ok=0)", exp_code.name()))
         end else begin
@@ -71,6 +77,12 @@ class tc_err_cphy_base extends tc_base;
                 "INJECT MISS: expected %s got %s (ok=%0d)",
                 exp_code.name(), lane_error_rc.name(), capture_ok_rc))
         end
+    endfunction
+
+    function void report_phase(uvm_phase phase);
+        super.report_phase(phase);
+        // M5P2a：覆盖率报告（线级符号 + err 错误码）
+        if (cov != null) cov.report(get_type_name());
     endfunction
 endclass
 

@@ -84,6 +84,9 @@ class mipi_csi_ppi_tx;
     task automatic send_packet(ref logic [15:0] lane_words[][]);
         int unsigned l;
         wait_stopstate();
+        // M5P2a：request 对齐 negedge 拉起——首个 posedge 采到 request=0，
+        // SVA 的 $rose/$past 在检测沿有前一拍历史（否则首拍 $past=x 误报）
+        @(negedge vif.TxWordClkHS);
         // 首字随 request 预载
         for (l = 0; l < lane_count; l++) begin
             if (lane_words[l].size() > 0) begin

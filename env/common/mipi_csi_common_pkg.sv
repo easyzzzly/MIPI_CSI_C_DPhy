@@ -28,4 +28,7 @@ package mipi_csi_common_pkg;
     // M5P1 补评审：PPI stall 观测全局（stub 输出 stall_observed 经 harness 镜像到此，
     // 供 tc_ppi_stall 断言反压真实发生；每仿真一次，默认 0）
     bit mipi_csi_ppi_stall_observed = 1'b0;
+
+    // M5P2a：功能覆盖率（checker/引擎/负向用例采样）
+    `include "mipi_csi_coverage.sv"
 endpackage

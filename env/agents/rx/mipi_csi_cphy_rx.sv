@@ -17,6 +17,7 @@ class mipi_csi_cphy_rx;
     longint unsigned ui_ps;
     int unsigned trio_count;
     int unsigned settle_ui = 6;          // 锚点保持 UI 数（与 cphy_tx 默认一致；启动看门狗用）
+    mipi_csi_coverage cov;               // M5P2a：功能覆盖率（null=不采样，调用方注入）
     logic [15:0] lane_words[][];         // 每 trio 收到的 word 列表
     mipi_csi_err_e lane_error[];         // 每 trio 错误码（OK=正常；调用方在 capture 后读取）
     bit lane_synced[];                   // 每 trio 是否命中 Sync（debug/测试观测）
@@ -177,6 +178,8 @@ class mipi_csi_cphy_rx;
                 continue;
             end
             sym = mipi_csi_cphy_decode_symbol(prev_ws, cur_ws);
+            // M5P2a：符号级覆盖率采样（word 上下文取最近完成的 word）
+            if (cov != null) cov.sample_cphy(prev_ws, cur_ws, vif.cphy_rx_word[trio]);
             prev_ws = cur_ws;
             vif.cphy_rx_sym[trio] = sym;
             vif.cphy_rx_sym_valid[trio] = 1'b1;

@@ -10,5 +10,6 @@
 ../env/seq/mipi_csi_seq_pkg.sv
 +incdir+../tc
 ../tc/tc_pkg.sv
+../env/sva/mipi_csi_assertions.sv
 ../th/mipi_csi_harness.sv
 ../th/mipi_csi_phy_stub.sv
