@@ -86,7 +86,8 @@ class mipi_csi_item extends uvm_sequence_item;
     endfunction
 
     function string convert2string();
-        return $sformatf("id=%0d vc=%0d dt=0x%02h %s wc=%0d payload=%p crc_ok=%0d",
-            transaction_id, vc, dt, pkt_kind.name(), wc, payload, crc_ok);
+        return $sformatf("id=%0d vc=%0d dt=0x%02h %s wc=%0d payload=%p crc_ok=%0d phy=%s acc=%s",
+            transaction_id, vc, dt, pkt_kind.name(), wc, payload, crc_ok,
+            phy_type.name(), access_mode.name());
     endfunction
 endclass

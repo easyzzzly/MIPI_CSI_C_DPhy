@@ -16,6 +16,7 @@ class mipi_csi_cphy_rx;
     virtual mipi_csi_rx_if vif;
     longint unsigned ui_ps;
     int unsigned trio_count;
+    int unsigned settle_ui = 6;          // 锚点保持 UI 数（与 cphy_tx 默认一致；启动看门狗用）
     logic [15:0] lane_words[][];         // 每 trio 收到的 word 列表
     mipi_csi_err_e lane_error[];         // 每 trio 错误码（OK=正常；调用方在 capture 后读取）
     bit lane_synced[];                   // 每 trio 是否命中 Sync（debug/测试观测）
@@ -126,9 +127,20 @@ class mipi_csi_cphy_rx;
         forever begin
             wd_timed_out = 1'b0;
             if (!seen_first_trans) begin
-                // 锚点期（settle，多 UI 静态）：只等线网跳变 / hs_en 下降，不开看门狗
-                @(vif.cphy_a[2*trio +: 2] or vif.cphy_b[2*trio +: 2]
-                  or vif.cphy_c[2*trio +: 2] or negedge vif.cphy_hs_en[trio]);
+                // 启动看门狗（M5P1 补评审）：锚点期最长 (settle_ui+8)*UI 无首个跳变
+                // -> ERR_CPHY_SYNC 退出，不挂起（锚点静置多 UI 属正常，超时取裕量）
+                fork : wd_start
+                    begin : wd_event
+                        @(vif.cphy_a[2*trio +: 2] or vif.cphy_b[2*trio +: 2]
+                          or vif.cphy_c[2*trio +: 2] or negedge vif.cphy_hs_en[trio]);
+                    end
+                    begin : wd_timer
+                        #((settle_ui + 8) * ui_ps * 1ps);
+                        set_err(trio, MIPI_CSI_ERR_CPHY_SYNC);
+                        wd_timed_out = 1'b1;
+                    end
+                join_any
+                disable fork;
             end else begin
                 // 数据期：本 trio 三线跳变 vs 看门狗（>1.5 UI 无跳变）竞争
                 fork : wd_race
@@ -138,6 +150,7 @@ class mipi_csi_cphy_rx;
                     end
                     begin : wd_timer
                         #((ui_ps + ui_ps/2) * 1ps);
+                        set_err(trio, MIPI_CSI_ERR_CPHY_NO_TRANSITION);
                         wd_timed_out = 1'b1;
                     end
                 join_any
@@ -148,8 +161,7 @@ class mipi_csi_cphy_rx;
             #(1 * 1ps);
             if (!vif.cphy_hs_en[trio]) break;   // HS 结束（TX 回 LP-111）
             if (wd_timed_out) begin
-                // 看门狗：约 2 UI 内本 trio 三线无变化（同 state 连发或挂起）
-                set_err(trio, MIPI_CSI_ERR_CPHY_NO_TRANSITION);
+                // 看门狗命中（错误码已由超时分支置好：启动=SYNC / 数据期=NO_TRANSITION）
                 break;
             end
             levels = {vif.cphy_a[2*trio +: 2], vif.cphy_b[2*trio +: 2], vif.cphy_c[2*trio +: 2]};

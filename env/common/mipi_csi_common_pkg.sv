@@ -24,4 +24,8 @@ package mipi_csi_common_pkg;
     `include "mipi_csi_stats.sv"
     // M5 Phase1：包级错误注入（CRC/ECC/WC）
     `include "mipi_csi_inject.sv"
+
+    // M5P1 补评审：PPI stall 观测全局（stub 输出 stall_observed 经 harness 镜像到此，
+    // 供 tc_ppi_stall 断言反压真实发生；每仿真一次，默认 0）
+    bit mipi_csi_ppi_stall_observed = 1'b0;
 endpackage

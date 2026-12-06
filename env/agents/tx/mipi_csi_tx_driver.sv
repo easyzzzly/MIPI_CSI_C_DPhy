@@ -48,6 +48,10 @@ class mipi_csi_tx_driver extends uvm_driver#(mipi_csi_item);
         forever begin
             seq_item_port.get_next_item(req);
             stats.tx_items++;
+            // 事务标注（M5P1）：携带本 agent 的 phy/access 标签，PPI/CPHY 用例的
+            // expected（RM clone）不再靠枚举默认值巧合
+            req.phy_type = cfg.phy_type;
+            req.access_mode = cfg.access_mode;
             `uvm_info("MIPI_CSI_TX_DRIVER", {"TX: ", req.convert2string()}, UVM_MEDIUM)
             if (cfg.access_mode == MIPI_CSI_PPI
                 || (cfg.en_phy && cfg.access_mode == MIPI_CSI_LANE && cfg.phy_type == MIPI_CSI_DPHY)) begin

@@ -3,6 +3,7 @@
 module mipi_csi_harness;
     import uvm_pkg::*;
     `include "uvm_macros.svh"
+    import mipi_csi_common_pkg::*;
 
     logic clk;
     logic rst_n;
@@ -17,6 +18,25 @@ module mipi_csi_harness;
     tri [5:0] cphy_c;
     tri [2:0] cphy_hs_en;
     string fsdb_file;
+
+    // M5P1：PPI stall 值（默认 0）。来源优先级：test 的 config_db（首个 clk 沿后读，
+    // 此时 UVM build 已完成）> +PPI_STALL_CLKS plusarg > 0。驱动给 stub 的 StallClksIn。
+    logic [31:0] ppi_stall_clks = '0;
+    logic ppi_stall_obs;
+    int unsigned stall_cfg;
+
+    initial begin
+        void'($value$plusargs("PPI_STALL_CLKS=%d", ppi_stall_clks));
+        @(posedge clk);   // t=clk 半周期：UVM build/run（t=0）已完成，test 的 config 可见
+        if (uvm_config_db#(int unsigned)::get(null, "uvm_test_top", "ppi_stall_clks", stall_cfg)) begin
+            ppi_stall_clks = 32'(stall_cfg);
+        end
+    end
+
+    // stall 观测镜像：stub 的 stall_observed -> 包级全局（tc_ppi_stall 断言用）
+    always @(posedge clk) begin
+        if (ppi_stall_obs) mipi_csi_ppi_stall_observed = 1'b1;
+    end
 
     mipi_csi_tx_if tx_vif (
         .clk(clk),
@@ -44,6 +64,8 @@ module mipi_csi_harness;
         .TxDataHS      (tx_vif.TxDataHS),
         .TxDataTransferEnHS (tx_vif.TxDataTransferEnHS),
         .Enable        (tx_vif.Enable),
+        .StallClksIn   (ppi_stall_clks),
+        .stall_observed(ppi_stall_obs),
         .Stopstate     (tx_vif.Stopstate),
         .TxWordClkHS   (tx_vif.TxWordClkHS),
         .TxReadyHS     (tx_vif.TxReadyHS),

@@ -48,6 +48,9 @@ class mipi_csi_rx_monitor extends uvm_monitor;
     task automatic process_packet(ref logic [7:0] bytes[]);
         mipi_csi_item item;
         parser.parse(bytes, item);
+        // 事务标注（M5P1）：恢复 actual 的 phy/access 标签（与 TX/RM 期望一致）
+        item.phy_type = cfg.phy_type;
+        item.access_mode = cfg.access_mode;
         item.t_end_ps = longint'($realtime * 1000.0);
         stats.rx_items++;
         if (item.pkt_kind == MIPI_CSI_LONG_PKT) stats.long_pkts++;

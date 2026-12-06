@@ -11,6 +11,8 @@
 //       Enable 门控：Enable==0 时输出回默认 inactive、忽略输入；
 //       PREPARE_CLKS==0 时接受 request 后立即进 ACTIVE（不计数）。
 //       LP/Escape/ULPS/校准/错误类信号与 PPI 时序检查留 M5。
+// M5P1 补评审：stall 值可由 harness 运行时注入（StallClksIn 端口，非 0 优先于参数）；
+//       stall_observed 输出在实际发生过反压（STALL>0 且进入 stall 分支）时置 1（粘滞）。
 // ----------------------------------------------------------------------------
 `timescale 1ns/1ps
 
@@ -26,6 +28,8 @@ module mipi_csi_phy_stub #(
     input  logic [NUM_LANES-1:0][15:0] TxDataHS,
     input  logic [NUM_LANES-1:0]       TxDataTransferEnHS,   // 内部按 1 处理（不节流）
     input  logic                       Enable,
+    input  logic [31:0]                StallClksIn,          // 运行时注入的 stall 拍数（非 0 优先于参数）,
+    output logic                       stall_observed,       // 实际发生过反压则置 1（粘滞）
     // ---- PHY 输出侧（接 tx_vif：PROTOCOL 采样）----
     output logic [NUM_LANES-1:0]       Stopstate,
     output logic                       TxWordClkHS,
@@ -51,12 +55,13 @@ module mipi_csi_phy_stub #(
     assign TxWordClkHS = word_clk;
     assign RxWordClkHS = {NUM_LANES{word_clk}};
 
-    // M5：运行时可用 +PPI_STALL_CLKS=<n> 覆盖 stall 拍数（默认取 STALL_CLKS 参数）
-    int unsigned stall_clks_rt;
-    initial begin
-        stall_clks_rt = STALL_CLKS;
-        void'($value$plusargs("PPI_STALL_CLKS=%d", stall_clks_rt));
-    end
+    // M5P1：生效 stall 拍数 = StallClksIn（harness 运行时注入，非 0）优先，否则取参数
+    wire [31:0] stall_eff = (StallClksIn != '0) ? StallClksIn : 32'(STALL_CLKS);
+
+    // stall 观测（粘滞）：任一 lane 在 ACTIVE 期间实际处于 stall（stall>0）即置 1，
+    // 供 uvm 侧（tc_ppi_stall 经 harness 镜像）断言反压真实发生、防假绿
+    wire [NUM_LANES-1:0] stalling;   // 每 lane "正在 stall"汇聚（generate 内驱动）
+    initial stall_observed = 1'b0;
 
     // 每 lane 理想握手 + 字直通（均在字时钟上升沿动作，输出用 NBA 打拍）
     typedef enum logic [1:0] {
@@ -71,6 +76,9 @@ module mipi_csi_phy_stub #(
         int unsigned  prep_cnt;
         int unsigned  stall_cnt;   // M5：剩余 stall 拍数
         bit           ready_done;  // 本 burst 的 TxReadyHS 是否已拉高
+
+        // 每 lane stall 观测汇聚位
+        assign stalling[l] = (state == S_ACTIVE) && (stall_cnt > 0);
 
         initial begin
             state        = S_IDLE;
@@ -106,7 +114,7 @@ module mipi_csi_phy_stub #(
                             RxSyncHS[l]   <= 1'b1;
                             if (PREPARE_CLKS == 0) begin
                                 // 特判：PREPARE_CLKS==0 -> 接受 request 后立即 ACTIVE
-                                stall_cnt  <= stall_clks_rt;
+                                stall_cnt  <= stall_eff;
                                 ready_done <= 1'b0;
                                 state      <= S_ACTIVE;
                             end else begin
@@ -118,7 +126,7 @@ module mipi_csi_phy_stub #(
                     S_PREPARE: begin
                         RxSyncHS[l] <= 1'b0;   // RxSyncHS 只 1 拍
                         if (prep_cnt == PREPARE_CLKS-1) begin
-                            stall_cnt  <= stall_clks_rt;
+                            stall_cnt  <= stall_eff;
                             ready_done <= 1'b0;
                             state      <= S_ACTIVE;
                         end else begin
@@ -156,6 +164,13 @@ module mipi_csi_phy_stub #(
                     default: state <= S_IDLE;
                 endcase
             end
+        end
+    end
+
+    // stall 观测（单一驱动）：任一 lane 实际处于 stall 即粘滞置 1
+    always @(posedge word_clk) begin
+        if (!stall_observed && Enable && (|stalling)) begin
+            stall_observed <= 1'b1;
         end
     end
 
