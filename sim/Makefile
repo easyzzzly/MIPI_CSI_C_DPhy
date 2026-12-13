@@ -128,7 +128,24 @@ clean:
 	@case "$(MODE)" in ""|"."|".."|*/*) echo "Invalid MODE=$(MODE)"; exit 1;; esac
 	rm -rf -- $(MODE_DIR)
 
+.PHONY: r1 r1_matrix r1_reference
+R1_PROFILE ?= P-C2-64-RX
+R1_CASE ?= stream
+R1_RATE ?= 1000
+R1_JOBS ?= 1
+
+r1:
+	python3 -B ../tools/r1.py --profile $(R1_PROFILE) --case $(R1_CASE) --rate $(R1_RATE) --seed $(SEED)
+
+r1_matrix:
+	python3 -B ../tools/r1.py --matrix --jobs $(R1_JOBS) --case $(R1_CASE)
+
+r1_reference:
+	cd ../tools/golden && python3 -B -m unittest -v test_r1 && python3 -B -m mipi_ref.csi2 && python3 -B -m mipi_ref.cphy
+
 help:
+	@echo "make r1 R1_PROFILE=P-C2-64-RX R1_CASE=stream R1_RATE=1000 SEED=1"
+	@echo "make r1_reference; make r1_matrix R1_JOBS=2"
 	@echo "make compile MODE=base_fun"
 	@echo "make sim MODE=base_fun TC=tc_arch_smoke SEED=1"
 	@echo "make regress MODE=base_fun"

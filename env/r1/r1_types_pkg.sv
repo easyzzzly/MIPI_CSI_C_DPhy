@@ -41,6 +41,25 @@ package r1_types_pkg;
             return slots() * ((phy == R1_D) ? 8 : 7) * ui_ps;
         endfunction
 
+        function r1_config observer_config();
+            r1_config other = new("observer_cfg");
+            other.phy = phy;
+            other.access_mode = access_mode;
+            other.dut_dir = dut_dir;
+            other.n = n;
+            other.w = w;
+            other.ui_ps = ui_ps;
+            other.continuous_clock = continuous_clock;
+            other.prebegin_ui = prebegin_ui;
+            other.post_ui = post_ui;
+            other.wait_limit = wait_limit;
+            other.skew_limit = skew_limit;
+            other.fifo_depth = fifo_depth;
+            other.init_ps = init_ps;
+            other.link_id = link_id;
+            return other;
+        endfunction
+
         function string invalid_reason();
             if (!(ui_ps inside {1000,2000})) return "ui_ps";
             if (phy == R1_D && !(n inside {1,2,4})) return "D lanes";
@@ -152,10 +171,12 @@ package r1_types_pkg;
         r1_event history[5][$];
         int unsigned counts[string];
         int unsigned samples[5];
-        int unsigned epoch, burst_id, post_left[5];
+        int unsigned epoch, burst_id, post_left[5], hits;
         bit triggered;
         string link_id = "link0";
-        bit ppi;
+        bit ppi, trace_all;
+        string trigger_code;
+        int trigger_lane = -2;
         int fd;
 
         function new(string name, uvm_component parent);
@@ -189,23 +210,30 @@ package r1_types_pkg;
             samples[idx]++;
             if (history[idx].size() == 256) void'(history[idx].pop_front());
             history[idx].push_back(e);
-            if (post_left[idx]) begin
+            if (trace_all || post_left[idx]) begin
                 dump_event(e);
-                post_left[idx]--;
+                if (post_left[idx]) post_left[idx]--;
             end
+            if (trigger_code != "" && trigger_code == code &&
+                (trigger_lane == -2 || trigger_lane == lane)) freeze_trace();
             if (ppi) ppi_event_ap.write(e);
             else lane_event_ap.write(e);
         endfunction
 
-        function void fail(string code, int lane, string detail);
-            r1_event e = make_event(code, lane, detail);
+        function void freeze_trace();
             if (!triggered) begin
                 triggered = 1;
                 foreach (history[i]) begin
-                    for (int j = 0; j < history[i].size(); j++) dump_event(history[i][j]);
+                    if (!trace_all)
+                        for (int j = 0; j < history[i].size(); j++) dump_event(history[i][j]);
                     post_left[i] = 32;
                 end
             end
+        endfunction
+
+        function void fail(string code, int lane, string detail);
+            r1_event e = make_event(code, lane, detail);
+            freeze_trace();
             counts[code]++;
             dump_event(e);
             error_ap.write(e);
@@ -215,6 +243,7 @@ package r1_types_pkg;
 
         function void hit(string code, int lane, string detail);
             r1_event e = make_event(code, lane, detail);
+            hits++;
             dump_event(e);
             fault_ap.write(e);
             `uvm_info("R1_INJECT", $sformatf("%s lane=%0d %s",code,lane,detail), UVM_LOW)
