@@ -199,7 +199,7 @@ def decode_symbol(prev_state: str, cur_state: str) -> int:
     flip = 1 if pp == cp else 0
     pol = pold ^ pnew
     if flip:
-        return 0b100 | (pol)          # rotation is a don't care -> 0
+        return 0b100  # A flip already implies opposite polarity.
     # rotation: CCW if (pp + 1) % 3 == cp
     rot = 0 if (pp + 1) % 3 == cp else 1
     return (rot << 1) | pol
@@ -318,7 +318,7 @@ if __name__ == "__main__":                                        # pragma: no c
             cur = encode_symbol(sym, prev)
             dec = decode_symbol(prev, cur)
             if sym >= 4:                      # 1xx: rotation/polarity don't care
-                bad += 0 if (dec & 0b100) else 1
+                bad += int(dec != 4)
             else:
                 bad += 0 if dec == sym else 1
     print("symbol encoder/decoder round-trip over all 48 pairs:", "OK" if bad == 0 else "FAILED")

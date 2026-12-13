@@ -20,6 +20,8 @@ Self test:  python -m mipi_ref.csi2
 
 from __future__ import annotations
 
+from binascii import crc_hqx
+
 # ---------------------------------------------------------------------------
 # Data types (CSI-2 v4.0.1 Table 10, §9.4)
 # ---------------------------------------------------------------------------
@@ -36,31 +38,21 @@ DT_RANGES = {
 
 
 def is_short_packet_dt(dt: int) -> bool:
-    # Aligned with SV mipi_csi_dt_is_short: short = 0x00~0x04 (FS/FE/LS/LE/EoT)
-    # and 0x08~0x0F (Generic Short 1~8); 0x05~0x07 (Reserved) counts as long.
-    return dt <= 0x04 or (0x08 <= dt <= 0x0F)
+    # Class and legality are distinct: 05..07 are reserved short types.
+    return 0 <= dt <= 0x0F
 
 
 # ---------------------------------------------------------------------------
 # CRC16 (CSI-2 §9.6, Figure 69 reference implementation)
 # ---------------------------------------------------------------------------
-CRC16_POLY = 0x8408          # 0x1021 bit-reversed
+_REVERSE = bytes(int(f"{v:08b}"[::-1], 2) for v in range(256))
 
 
 def crc16(data: bytes) -> int:
     """16-bit CRC exactly as the spec's reference C code (LSB first, init 0xFFFF)."""
-    crc = 0xFFFF
-    if not data:
-        return crc
-    for b in data:
-        d = b & 0xFF
-        for _ in range(8):
-            if (crc & 1) ^ (d & 1):
-                crc = (crc >> 1) ^ CRC16_POLY
-            else:
-                crc >>= 1
-            d >>= 1
-    return crc & 0xFFFF
+    # Independent of the SV right-shifting LFSR: use the forward 0x1021 CRC.
+    reg = crc_hqx(bytes(data).translate(_REVERSE), 0xFFFF)
+    return (_REVERSE[reg & 255] << 8) | _REVERSE[reg >> 8]
 
 
 # ---------------------------------------------------------------------------
@@ -84,6 +76,10 @@ assert len(ECC_SYNDROME) == 64
 
 ECC_BITS = 6                 # 26-bit header -> 6 parity bits (32,26)
 ECC_DATA_BITS = 26
+_PARITY_ROWS = tuple(
+    sum(1 << col for col, syndrome in enumerate(ECC_SYNDROME[:26])
+        if syndrome & (1 << row)) for row in range(6)
+)
 
 
 def header_to_bits(di: int, wc: int, vcx: int = 0) -> list[int]:
@@ -100,6 +96,10 @@ def header_to_bits(di: int, wc: int, vcx: int = 0) -> list[int]:
 
 def ecc_generate(di: int, wc: int, vcx: int = 0, nbits: int = 26) -> int:
     """Calculate the 6-bit (D-PHY) or 8-bit (64-bit code) ECC byte."""
+    if nbits == 26:
+        data = di | (wc << 8) | (vcx << 24)
+        return sum((bin(data & mask).count("1") & 1) << i
+                   for i, mask in enumerate(_PARITY_ROWS))
     bits = header_to_bits(di, wc, vcx)
     ecc = 0
     for i in range(nbits):
@@ -139,16 +139,37 @@ def ecc_decode(di: int, wc: int, vcx: int, recv_ecc: int):
 # ---------------------------------------------------------------------------
 # Packets
 # ---------------------------------------------------------------------------
+def _validate(vc: int, dt: int, field: int, short: bool) -> None:
+    if not 0 <= vc < 32:
+        raise ValueError(f"VC out of range: {vc}")
+    if not 0 <= field <= 0xFFFF:
+        raise ValueError(f"16-bit field overflow: {field}")
+    if (not 0 <= dt < 64 or is_short_packet_dt(dt) != short
+            or 5 <= dt <= 7 or dt == 0x17 or dt >= 0x39):
+        raise ValueError(f"invalid packet type: {dt:#x}")
+
+
+def _c_header(vc: int, dt: int, field: int) -> list[int]:
+    # CSI-2 9.6: PH-CRC covers RES+VCX, DI, F_lo, F_hi in that order.
+    header = bytes([vc >> 2, ((vc & 3) << 6) | dt]) + field.to_bytes(2, "little")
+    return [int.from_bytes(header[:2], "little"), field, crc16(header)]
+
+
 class LongPacket:
-    """CSI-2 Long Packet (DT 0x10..0x3F)."""
+    """CSI-2 long packet for the non-LRTE reference stream."""
 
     def __init__(self, vc: int, dt: int, payload: bytes):
-        self.vc = vc & 0x0F
-        self.dt = dt & 0x3F
+        _validate(vc, dt, len(payload), False)
+        if len(payload) % {0x2B: 5, 0x2C: 3}.get(dt, 1):
+            raise ValueError("partial RAW pixel group")
+        self.vc = vc
+        self.dt = dt
         self.payload = bytes(payload)
 
     # ---- D-PHY option: 4-byte header + data + 2-byte CRC ----
     def to_bytes_dphy(self) -> bytes:
+        if self.vc >= 16:
+            raise ValueError(f"D-PHY VC out of range: {self.vc}")
         wc = len(self.payload)
         di = ((self.vc & 0x3) << 6) | self.dt          # VC[1:0] in DI
         vcx = (self.vc >> 2) & 0x3                    # VCX[1:0]
@@ -159,18 +180,13 @@ class LongPacket:
 
     # ---- C-PHY option: 6N words header with duplication + PH-CRC ----
     def header_words_cphy(self) -> list[int]:
-        """The three 16-bit words of one header half, repeated N times."""
-        wc = len(self.payload)
-        di = ((self.vc & 0x3) << 6) | self.dt          # VC[1:0]
-        vcx = (self.vc >> 2) & 0x7                    # VCX[2:0] (5-bit VC)
-        w_res_vcx_di = ((0x1F << 3) | vcx) << 8       # RES[7:3]=0, VCX[2:0]
-        w_res_vcx_di |= di                             # ls byte = DI
-        ph_crc = crc16(bytes([(0x1F << 3 | vcx) & 0xFF, di,
-                              wc & 0xFF, (wc >> 8) & 0xFF]))
-        return [w_res_vcx_di, wc, ph_crc]
+        """Three 16-bit words of a single header copy."""
+        return _c_header(self.vc, self.dt, len(self.payload))
 
     def to_words_cphy(self, lanes: int) -> list[list[int]]:
         """Return per-lane list of 16-bit words (header duplicated x2)."""
+        if lanes <= 0:
+            raise ValueError("no C-PHY lanes")
         hdr = self.header_words_cphy()
         words = []
         for _ in range(lanes):
@@ -179,10 +195,7 @@ class LongPacket:
         data = bytearray(self.payload)
         crc = crc16(self.payload)
         data += bytes([crc & 0xFF, (crc >> 8) & 0xFF])
-        # filler rule (§9.1.1): FC >= (WC mod 2) + (((N - ((WC+2+(WC mod 2))/2) mod N)) mod N)*2
-        wc = len(self.payload)
-        fc_min = (wc % 2) + ((lanes - (((wc + 2 + (wc % 2)) // 2) % lanes)) % lanes) * 2
-        data += bytes(fc_min)
+        data += bytes((-len(data)) % (2 * lanes))
         words_payload = []
         for i in range(0, len(data), 2):
             lo = data[i]
@@ -197,11 +210,14 @@ class ShortPacket:
     """CSI-2 Short Packet (DT 0x00..0x0F)."""
 
     def __init__(self, vc: int, dt: int, data: int):
-        self.vc = vc & 0x0F
-        self.dt = dt & 0x3F
-        self.data = data & 0xFFFF
+        _validate(vc, dt, data, True)
+        self.vc = vc
+        self.dt = dt
+        self.data = data
 
     def to_bytes_dphy(self) -> bytes:
+        if self.vc >= 16:
+            raise ValueError(f"D-PHY VC out of range: {self.vc}")
         di = ((self.vc & 0x3) << 6) | self.dt
         vcx = (self.vc >> 2) & 0x3
         ecc = ecc_generate(di, self.data, vcx)         # WC field = short data
@@ -209,24 +225,19 @@ class ShortPacket:
                       (vcx << 6) | ecc])
 
     def to_words_cphy(self, lanes: int) -> list[list[int]]:
-        di = ((self.vc & 0x3) << 6) | self.dt
-        vcx = (self.vc >> 2) & 0x7
-        w0 = (((0x1F << 3) | vcx) << 8) | di
-        ph_crc = crc16(bytes([(0x1F << 3 | vcx) & 0xFF, di,
-                              self.data & 0xFF, (self.data >> 8) & 0xFF]))
-        half = [w0, self.data, ph_crc]
+        if lanes <= 0:
+            raise ValueError("no C-PHY lanes")
+        half = _c_header(self.vc, self.dt, self.data)
         return [half + half for _ in range(lanes)]
 
 
 # ---------------------------------------------------------------------------
-# D-PHY lane distribution (§8.1): bytes round robin, zero padding to a
-# multiple of the lane count (padding is *not* part of WC).
+# D-PHY lane distribution (§8.1): byte round robin, no padding.
 # ---------------------------------------------------------------------------
 def distribute_dphy(data: bytes, lanes: int) -> list[list[int]]:
-    per = [[] for _ in range(lanes)]
-    for i, b in enumerate(data):
-        per[i % lanes].append(b)
-    return per
+    if lanes <= 0:
+        raise ValueError("no D-PHY lanes")
+    return [list(data[i::lanes]) for i in range(lanes)]
 
 
 def merge_dphy(lane_bytes: list[list[int]]) -> bytes:
@@ -295,10 +306,10 @@ if __name__ == "__main__":                                    # pragma: no cover
 
     # ---- packet round trip D-PHY ----
     payload = bytes(range(37))
-    pkt = LongPacket(vc=3, dt=0x2B, payload=payload)        # RAW12
+    pkt = LongPacket(vc=3, dt=0x2A, payload=payload)        # RAW8
     raw = pkt.to_bytes_dphy()
     assert len(raw) == 4 + len(payload) + 2
-    assert raw[0] == ((3 & 3) << 6) | 0x2B
+    assert raw[0] == ((3 & 3) << 6) | 0x2A
     assert int.from_bytes(raw[4 + len(payload):], "little") == crc16(payload)
     lanes = distribute_dphy(raw, 4)
     merged = merge_dphy(lanes)
@@ -313,7 +324,7 @@ if __name__ == "__main__":                                    # pragma: no cover
     # ---- C-PHY header / filler ----
     for wc in range(0, 13):
         for n in (1, 2, 3):
-            p = LongPacket(vc=1, dt=0x2B, payload=bytes(wc))
+            p = LongPacket(vc=1, dt=0x13, payload=bytes(wc))
             per_lane = p.to_words_cphy(n)
             lens = {len(x) for x in per_lane}
             ok = len(lens) == 1
