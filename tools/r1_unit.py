@@ -11,6 +11,7 @@ from r1 import OUT, ROOT, execute, save
 def fixtures():
     yield "protocol", 1, 0, False, "R1_PROTOCOL_PASS"
     yield "integration", 1, 8, False, "R1_CONTROLLER_PASS"
+    yield "tap", 2, 8, False, "R1_TAP_PASS"
     for n in (1, 2, 4):
         yield "dphy", n, 0, False, "D_TEST_PASS"
     for n in (1, 2, 3):
@@ -33,6 +34,9 @@ def unit(root, fixture):
         inputs = [(ROOT / "sim" / line).resolve()
                   for line in (ROOT / "cfg/r1_ppi.f").read_text().splitlines()
                   if line.endswith(".sv")]
+    elif kind == "tap":
+        flags.append("+define+R1_EXTERNAL_READY")
+        inputs = [r1 / "r1_types_pkg.sv", r1 / "r1_ppi.sv"]
     else:
         flags.append("+define+R1_SELFTEST")
         inputs = [r1 / "r1_types_pkg.sv"]

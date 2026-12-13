@@ -127,7 +127,7 @@ package r1_ppi_pkg;
 
     class r1_ppi_port extends r1_port;
         virtual r1_ppi_if vif;
-        local bit armed, closed;
+        local bit armed, closed, quarantine;
         local bit [N-1:0] rx_running;
         local time origin;
         local int unsigned edges[N];
@@ -517,6 +517,9 @@ package r1_ppi_pkg;
             int unsigned waits, gates;
             forever begin
                 if (rx) @(vif.rx_tick[i]); else @(vif.tx_tick);
+                // A restarted clock after the watchdog fired is not another
+                // sample of the old burst, even if another lane is still busy.
+                if (expired[i]) return;
                 if (vif.enabled !== 1'b1) continue;
                 if (started[i] && !ended[i] && $time-last_edge[i] != cfg.word_ps())
                     diag.fail("PPI_PERIOD",i,$sformatf("expected=%0d actual=%0d",cfg.word_ps(),$time-last_edge[i]));
@@ -665,6 +668,21 @@ package r1_ppi_pkg;
             vif.checks = diag;
             forever begin
                 wait (vif.enabled === 1'b1);
+                if (quarantine) begin
+                    fork begin
+                        fork
+                            wait (vif.enabled !== 1'b1 ||
+                                  (rx ? vif.RxActiveHS === '0 : vif.TxRequestHS === '0));
+                            begin
+                                #((cfg.wait_limit+1)*cfg.word_ps()+1);
+                                $fatal(1,"PPI recovery timeout: no idle boundary after abort");
+                            end
+                        join_any
+                        disable fork;
+                    end join
+                    quarantine = 0;
+                    if (vif.enabled !== 1'b1) continue;
+                end
                 b = new();
                 b.epoch = diag.epoch;
                 b.burst_id = diag.burst_id;
@@ -685,6 +703,7 @@ package r1_ppi_pkg;
                     disable fork;
                 end join
                 if (vif.enabled === 1'b1) begin
+                    quarantine = |expired;
                     b.end_ps = $time;
                     return;
                 end

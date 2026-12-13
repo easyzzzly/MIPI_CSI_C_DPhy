@@ -464,6 +464,30 @@ module r1_protocol_test;
         errors("LINE_WIDTH");
     endfunction
 
+    function automatic void channel_ids();
+        r1_packet p, q;
+        r1_burst b;
+        for (int mode=0; mode<2; mode++) begin
+            cfg.phy = mode ? R1_C : R1_D;
+            cfg.n = 1;
+            for (int vc=0; vc<(mode ? 32 : 16); vc++) begin
+                p = pkt(vc,'h2b,0,raw);
+                b = r1_codec::encode(p,cfg,diag);
+                if (mode)
+                    check(b.lanes[0][0].data === {vc[1:0],6'h2b,5'b0,vc[4:2]},
+                        "C DI, reserved and VCX");
+                else
+                    check({b.lanes[0][3].data[7:6],b.lanes[0][0].data[7:6]} === vc[3:0],
+                        "D VCX and DI");
+                q = r1_codec::decode(b,cfg,diag);
+                check(!q.rejected && q.vc == vc && q.payload == raw,"VC demultiplex");
+            end
+            errors();
+            check(r1_codec::encode(pkt(mode ? 32 : 16,0,1),cfg,diag)==null,"reject VC overflow");
+            errors("VC_RANGE");
+        end
+    endfunction
+
     initial begin
         diag = new("diag",null);
         // Expected negative reports are checked by exact ID and multiplicity.
@@ -484,6 +508,7 @@ module r1_protocol_test;
         images();
         stream();
         frame_plans();
+        channel_ids();
         $display("R1_PROTOCOL_PASS checks=%0d frames=%0d lines=%0d",checks,fs.seen.size(),ls.seen.size());
         $finish;
     end
