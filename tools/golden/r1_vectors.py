@@ -16,17 +16,27 @@ class Intent:
     field: int = 0
     data: bytes = b""
     pixels: tuple = ()
+    stale_crc: bool = False
 
     def routes(self, phy, n):
         if self.dt < 16:
             packet = csi2.ShortPacket(self.vc, self.dt, self.field)
         else:
-            packet = csi2.LongPacket(self.vc, self.dt, self.data)
+            payload = self.data
+            if self.stale_crc:
+                payload = self.data[:4] + bytes([self.data[4] ^ 1]) + self.data[5:]
+            packet = csi2.LongPacket(self.vc, self.dt, payload)
         if phy == "D":
-            return csi2.distribute_dphy(packet.to_bytes_dphy(), n)
+            wire = bytearray(packet.to_bytes_dphy())
+            if self.stale_crc:
+                wire[8] ^= 1
+            return csi2.distribute_dphy(wire, n)
         if phy != "C":
             raise ValueError(phy)
-        return [words[:3] + [SYNC] + words[3:] for words in packet.to_words_cphy(n)]
+        routes = [words[:3] + [SYNC] + words[3:] for words in packet.to_words_cphy(n)]
+        if self.stale_crc:
+            routes[2 % n][7 + 2 // n] ^= 1
+        return routes
 
 
 def raw(vc, bits, pixels):

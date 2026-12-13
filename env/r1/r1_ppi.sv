@@ -25,7 +25,10 @@ interface r1_ppi_if(input logic rst_n);
     logic [N-1:0] Stopstate;
     logic TxWordClkHS, TxClkRequestHS, TxClkReadyHS, ClkStopstate;
     logic [N-1:0] TxRequestHS, TxDataTransferEnHS, allow_word;
-    wire [N-1:0] TxReadyHS = allow_word & TxRequestHS & {N{C || TxClkReadyHS}};
+    wire [N-1:0] TxReadyHS;
+`ifndef R1_EXTERNAL_READY
+    assign TxReadyHS = allow_word & TxRequestHS & {N{C || TxClkReadyHS}};
+`endif
     logic [N-1:0][W-1:0] TxDataHS, RxDataHS;
     logic [N-1:0][S-1:0] TxWordValidHS, TxSendSyncHS, RxValidHS, RxInvalidCodeHS;
     logic [N-1:0][S-1:0][2:0] TxSyncTypeHS, RxSyncTypeHS;
@@ -235,6 +238,9 @@ package r1_ppi_pkg;
 
         virtual task run_responder();
             check_config();
+`ifdef R1_EXTERNAL_READY
+            $fatal(1,"external Ready requires a passive PPI tap");
+`endif
             if (cfg.dut_dir == R1_DUT_TX) service(1);
         endtask
 

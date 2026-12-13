@@ -89,7 +89,7 @@ package r1_test_pkg;
                 if (actual.lanes[l].size() != expected.lanes[l].size()) begin
                     agent.diag.fail("ROUTE_LENGTH", l, $sformatf(
                         "packet=%0d expected=%0d actual=%0d",compared,
-                        expected.lanes[l].size(),actual.lanes[l].size()));
+                        expected.lanes[l].size(),actual.lanes[l].size()),compared);
                     continue;
                 end
                 for (int k=0; k<expected.lanes[l].size(); k++) begin
@@ -102,13 +102,13 @@ package r1_test_pkg;
                         (e.sync ? a.sync_type !== e.sync_type : a.data !== e.data)) begin
                         agent.diag.fail("ROUTE_DIFF",l,$sformatf(
                             "packet=%0d token=%0d beat=%0d slot=%0d time_ps=%0d expected=%h actual=%h",
-                            compared,k,a.beat,a.slot,a.time_ps,e.data,a.data));
+                            compared,k,a.beat,a.slot,a.time_ps,e.data,a.data),compared);
                         break;
                     end
                     if (cfg.access_mode == R1_PPI &&
                         (a.beat != pos/cfg.slots() || a.slot != pos%cfg.slots())) begin
                         agent.diag.fail("SLOT_DIFF",l,$sformatf(
-                            "packet=%0d token=%0d beat=%0d slot=%0d",compared,k,a.beat,a.slot));
+                            "packet=%0d token=%0d beat=%0d slot=%0d",compared,k,a.beat,a.slot),compared);
                         break;
                     end
                     lane_samples[l]++;
@@ -132,21 +132,33 @@ package r1_test_pkg;
                 for (int l=0; l<cfg.n; l++)
                     $fdisplay(observed,"H %0d %0d %h %b %h %b",compared,l,
                         got.c_header[l][0],got.c_valid[l][0],got.c_header[l][1],got.c_valid[l][1]);
-            if (got.rejected || got.burst_id != compared || got.epoch != agent.diag.epoch ||
+            if (got.rejected != (variant == "crc" && compared == 1) ||
+                got.burst_id != compared || got.epoch != agent.diag.epoch ||
                 got.vc != p.vc || got.dt != p.dt || got.payload != p.payload ||
                 (p.dt < 16 && got.short_data != p.short_data))
                 agent.diag.fail("PACKET_DIFF",-1,$sformatf(
                     "packet=%0d expected VC=%0d DT=%h size=%0d actual VC=%0d DT=%h size=%0d",
-                    compared,p.vc,p.dt,p.payload.size(),got.vc,got.dt,got.payload.size()));
+                    compared,p.vc,p.dt,p.payload.size(),got.vc,got.dt,got.payload.size()),compared);
             if (frame_mode && pixels.size() != 0) begin
                 if (!line_fifo.try_get(line)) `uvm_fatal("R1_LINE","missing pixel event")
                 if (line.vc != p.vc || line.dt != p.dt || pixels.size() != line.pixels.size())
                     `uvm_fatal("R1_LINE","unexpected line")
                 foreach (pixels[x]) begin
                     if (pixels[x] != line.pixels[x]) begin
+                        // For the RAW10 anchor, x=0 changes the low bits in byte 4.
+                        int unit_idx = cfg.phy == R1_D ? 8 : 2;
+                        int lane = unit_idx % cfg.n;
+                        int k = unit_idx/cfg.n + (cfg.phy == R1_C ? 7 : 0);
+                        string context_str = "";
+                        if (p.dt == 'h2b && x == 0 && (pixels[x] ^ line.pixels[x]) < 4 &&
+                            k < actual.lanes[lane].size()) begin
+                            r1_token tok = actual.lanes[lane][k];
+                            context_str = $sformatf("payload_byte=4 route=%0d beat=%0d slot=%0d sample_ps=%0d ",
+                                lane,tok.beat,tok.slot,tok.time_ps);
+                        end
                         agent.diag.fail("PIXEL_MISMATCH",-1,$sformatf(
-                            "packet=%0d vc=%0d line=%0d x=%0d expected=%0h actual=%0h",
-                            compared,line.vc,line.line_seq,x,pixels[x],line.pixels[x]));
+                            "%spacket=%0d vc=%0d line=%0d x=%0d expected=%0h actual=%0h",
+                            context_str,compared,line.vc,line.line_seq,x,pixels[x],line.pixels[x]),compared);
                     end
                     pixel_count++;
                 end
@@ -154,7 +166,8 @@ package r1_test_pkg;
             end
             if (frame_mode && p.dt == 1) begin
                 if (!frame_fifo.try_get(frame)) `uvm_fatal("R1_FRAME","missing frame event")
-                if (frame.vc != p.vc || frame.frame_no != p.short_data)
+                if (frame.vc != p.vc || frame.frame_no != p.short_data ||
+                    frame.rejected != (variant == "crc" && compared == 2))
                     `uvm_fatal("R1_FRAME","wrong virtual channel or frame number")
                 frame_count++;
             end
@@ -171,9 +184,24 @@ package r1_test_pkg;
             else agent.start_source();
             repeat (expected_count) begin
                 read_record(p,pixels,expected);
-                if (variant == "pixel" && compared == 1)
-                    agent.diag.hit("PIXEL_EDIT",0,"pixel[0] 000 -> 001, CRC regenerated");
+                if (variant inside {"pixel","crc"} && compared == 1)
+                    agent.diag.hit("PIXEL_EDIT",(cfg.phy == R1_C ? 2 : 8)%cfg.n,
+                        $sformatf("pixel[0] 000 -> 001, protection=%s",variant));
                 if (cfg.dut_dir == R1_DUT_TX) player.send(expected);
+                else if (variant == "crc" && compared == 1) begin
+                    r1_packet good = new();
+                    r1_burst damaged;
+                    int unit_idx = cfg.phy == R1_D ? 8 : 2;
+                    int lane = unit_idx % cfg.n;
+                    int k = unit_idx/cfg.n + (cfg.phy == R1_C ? 7 : 0);
+                    good.copy(p);
+                    if (!r1_codec::pack_raw(p.dt,pixels,data,agent.diag))
+                        `uvm_fatal("PACK_DIFF","cannot form clean anchor")
+                    good.payload = data;
+                    damaged = r1_codec::encode(good,cfg,agent.diag);
+                    damaged.lanes[lane][k].data[0] ^= 1;
+                    agent.send_burst(damaged);
+                end
                 else begin
                     if (pixels.size()) begin
                         r1_pixels stimulus = pixels;
@@ -225,16 +253,20 @@ package r1_test_pkg;
             super.check_phase(phase);
             if (!done || compared != expected_count || compared != agent.mon.captured ||
                 raw_fifo.used() || packet_fifo.used() || frame_fifo.used() || line_fifo.used() ||
-                agent.mon.rejected || agent.mon.long_pkts + agent.mon.short_pkts != compared)
+                agent.mon.rejected != (variant == "crc") ||
+                agent.mon.long_pkts + agent.mon.short_pkts + agent.mon.rejected != compared)
                 `uvm_error("R1_DRAIN","unmatched, missing or rejected transaction")
             for (int l=0; l<cfg.n; l++)
                 if (lane_samples[l] == 0) `uvm_error("R1_EMPTY","route never checked")
-            if (variant inside {"stream","pixel"} &&
+            if (variant inside {"stream","pixel","crc"} &&
                 (frame_count != 4 || line_count != 6 || pixel_count != 22 ||
-                 agent.mon.short_pkts != 12 || agent.mon.long_pkts != 8))
+                 agent.mon.short_pkts != 12 || agent.mon.long_pkts + agent.mon.rejected != 8))
                 `uvm_error("R1_TOTALS","expected 4 frames, 6 lines, 22 pixels, 12 short and 8 long")
-            if (agent.diag.hits != (variant == "pixel"))
+            if (agent.diag.hits != (variant inside {"pixel","crc"}))
                 `uvm_error("R1_HITS","unexpected injection count")
+            if (cfg.stall_cycles && cfg.stall_beat == 0 &&
+                agent.diag.observations["PPI_WAIT"] < expected_count*cfg.stall_cycles)
+                `uvm_error("R1_STALL","programmed waiting was not observed")
         endfunction
 
         function void report_phase(uvm_phase phase);

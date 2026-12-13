@@ -169,7 +169,7 @@ package r1_types_pkg;
         `uvm_component_utils(r1_diag)
         uvm_analysis_port #(r1_event) error_ap, lane_event_ap, ppi_event_ap, fault_ap;
         r1_event history[5][$];
-        int unsigned counts[string];
+        int unsigned counts[string], observations[string];
         int unsigned samples[5];
         int unsigned epoch, burst_id, post_left[5], hits;
         bit triggered;
@@ -208,6 +208,7 @@ package r1_types_pkg;
             int idx = lane < 0 ? 4 : lane;
             r1_event e = make_event(code, lane, detail);
             samples[idx]++;
+            observations[code]++;
             if (history[idx].size() == 256) void'(history[idx].pop_front());
             history[idx].push_back(e);
             if (trace_all || post_left[idx]) begin
@@ -231,14 +232,15 @@ package r1_types_pkg;
             end
         endfunction
 
-        function void fail(string code, int lane, string detail);
+        function void fail(string code, int lane, string detail, int packet_index = -1);
             r1_event e = make_event(code, lane, detail);
+            if (packet_index >= 0) e.burst_id = packet_index;
             freeze_trace();
             counts[code]++;
             dump_event(e);
             error_ap.write(e);
             `uvm_error(code, $sformatf("link=%s epoch=%0d burst=%0d lane=%0d time_ps=%0d %s",
-                link_id, epoch, burst_id, lane, e.time_ps, detail))
+                link_id, epoch, e.burst_id, lane, e.time_ps, detail))
         endfunction
 
         function void hit(string code, int lane, string detail);

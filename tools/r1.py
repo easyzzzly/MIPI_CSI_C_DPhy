@@ -108,10 +108,10 @@ def scenario(p, variant, seed):
                 Intent(0, 1, 1), Intent(0, 0, 2),
                 raw(0, 12, (x % 4096 for x in range(4096))), Intent(0, 1, 2)]
     items = stream(p.phy)
-    if variant == "pixel":
-        # Transmit a perfectly legal packet containing a wrong pixel.
-        # Only the content oracle retains the original independent pixels.
-        items[1] = replace(items[1], data=items[1].data[:-1] + b"\xe5")
+    if variant in ("pixel", "crc"):
+        # Change the transmitted data, never the independent original pixels.
+        items[1] = replace(items[1], data=items[1].data[:-1] + b"\xe5",
+                           stale_crc=variant == "crc")
     return items
 
 
@@ -138,8 +138,10 @@ def check_records(out, p, items):
                     count += 1
             packet = f.readline().split()
             if (len(packet) != 12 or packet[:4] != ["P", str(i), str(item.vc), str(item.dt)]
-                    or int(packet[5]) != len(item.data) or packet[-1] != "0"):
+                    or int(packet[5]) != len(item.data) or int(packet[-1]) != item.stale_crc):
                 raise ValueError(f"bad packet {i}: {packet}")
+            if item.stale_crc and [int(v, 16) for v in packet[9:11]] != [0xA98E, 0xB807]:
+                raise ValueError("stale footer or recomputed CRC changed")
             if item.dt < 16 and int(packet[4]) != item.field:
                 raise ValueError(f"short data mismatch {i}")
             if p.phy == "C":
@@ -156,22 +158,29 @@ def check_records(out, p, items):
 
 def check_run(out, p, items, variant):
     text = (out / "sim.log").read_text(errors="replace")
-    negative = variant == "pixel"
+    negative = variant in ("pixel", "crc")
+    errors = int(negative) + int(variant == "crc")
     if (re.findall(r"^UVM_FATAL\s*:\s*(\d+)\s*$", text, re.M) != ["0"] or
-            re.findall(r"^UVM_ERROR\s*:\s*(\d+)\s*$", text, re.M) != [str(int(negative))] or
+            re.findall(r"^UVM_ERROR\s*:\s*(\d+)\s*$", text, re.M) != [str(errors)] or
             re.search(r"^(?:Error-|Fatal-|Error:|Fatal:)|\[SVA\].*(?:fail|error)", text, re.M)):
         raise ValueError("unexpected simulator, assertion or UVM outcome")
     if negative:
-        match = re.findall(r"^UVM_ERROR .*\[PIXEL_MISMATCH\].*packet=1 vc=5 .*x=0 expected=0 actual=1\s*$",
+        match = re.findall(r"^UVM_ERROR .*\[PIXEL_MISMATCH\].*burst=1 .*payload_byte=4 .*packet=1 vc=5 .*x=0 expected=0 actual=1\s*$",
                            text, re.M)
         if len(match) != 1 or text.count("[R1_INJECT] PIXEL_EDIT") != 1:
             raise ValueError("missing or duplicate independent pixel signature")
+    if variant == "crc" and not re.search(r"^UVM_ERROR .*\[CRC_DATA\].*burst=1 .*rx=a98e calc=b807",text,re.M|re.I):
+        raise ValueError("missing CRC signature")
+    attempts = {key: int(n) for key, n in re.findall(r"R1_ASSERT (\w+) attempts=(\d+)", text)}
+    if p.width and (not attempts.get("PPI_MASK") or
+                    (p.direction == "TX" and not attempts.get("PPI_STOP"))):
+        raise ValueError("inactive PPI assertions")
     totals = re.findall(r"\[R1_TOTAL\] packets=(\d+) tokens=(\d+) frames=(\d+) lines=(\d+) "
                         r"pixels=(\d+) hits=(\d+) errors=(\d+)", text)
     tokens, bins = check_records(out, p, items)
     expected = (len(items), tokens, sum(x.dt == 1 for x in items),
                 sum(bool(x.pixels) for x in items), sum(len(x.pixels) for x in items),
-                int(negative), int(negative))
+                int(negative), errors)
     if len(totals) != 1 or tuple(map(int, totals[0])) != expected:
         raise ValueError(f"totals {totals}, expected {expected}")
     execute(["fsdbreport", "boundary.fsdb", "-s", "/r1_selftest/boundary_active",
@@ -185,7 +194,7 @@ def check_run(out, p, items, variant):
                 if f"lane{lane}:mask{(1 << size)-1:X}" not in bins:
                     raise ValueError(f"uncovered tail lane={lane}, slots={size}")
     return {"tokens": tokens, "packets": len(items), "frames": expected[2],
-            "pixels": expected[4], "expected_errors": int(negative), "bins": bins}
+            "pixels": expected[4], "expected_errors": errors, "bins": bins, "assertions": attempts}
 
 
 def simulate(root, directory, p, rate, variant, seed):
@@ -229,7 +238,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--matrix", action="store_true")
     mode.add_argument("--profile", choices=choices)
-    parser.add_argument("--case", choices=("stream","pixel","tails","stress","wide",
+    parser.add_argument("--case", choices=("stream","pixel","crc","tails","stress","wide",
                                             "length","noncontinuous"), default="stream")
     parser.add_argument("--rate", type=int, choices=(500,1000), default=1000)
     parser.add_argument("--seed", type=int, default=1)

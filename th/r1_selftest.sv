@@ -11,6 +11,10 @@ module r1_selftest;
     r1_ppi_if bus(rst_n);
     assign bus.Enable = rst_n;
     wire boundary_active = bus.TxRequestHS[0] === 1'b1 || bus.RxActiveHS[0] === 1'b1;
+    final begin
+        foreach (bus.attempts[id])
+            $display("R1_ASSERT %s attempts=%0d", id, bus.attempts[id]);
+    end
 `elsif R1_CPHY
     import r1_cphy_pkg::*;
     typedef r1_cphy_port adapter;
