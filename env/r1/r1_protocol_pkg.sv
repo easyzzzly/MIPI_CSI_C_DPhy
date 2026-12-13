@@ -11,7 +11,7 @@ package r1_protocol_pkg;
         static function string dt_error(int unsigned dt);
             case (dt) inside
                 [0:3], [8:15], ['h12:'h16], ['h2a:'h2c]: return "";
-                [5:7], 'h17, 'h1b, 'h25, 'h39, 'h3e, 'h3f: return "RESERVED";
+                [5:7], 'h17, 'h1b, 'h25, ['h39:'h3d], 'h3f: return "RESERVED";
                 [0:63]: return "UNSUPPORTED";
                 default: return "DT_RANGE";
             endcase
@@ -329,6 +329,65 @@ package r1_protocol_pkg;
                 p.rejected = 1;
             end
             return p;
+        endfunction
+    endclass
+
+    // Application-side intent. Validate and pack the entire frame before FS
+    // so an invalid later line cannot leave a half-sent image on the port.
+    typedef r1_packet r1_packet_queue[$];
+    class r1_frame_plan;
+        int unsigned vc, frame_no = 1, dt = 'h2a;
+        bit line_sync, zero_line_numbers, pad;
+        int unsigned pad_value;
+        r1_pixels rows[$];
+        r1_bytes leading_metadata[$], trailing_metadata[$];
+
+        local function r1_packet make_packet(int unsigned kind, int unsigned value = 0);
+            r1_packet p = new();
+            p.vc = vc;
+            p.dt = kind;
+            p.short_data = value;
+            return p;
+        endfunction
+
+        local function bit metadata(input r1_bytes records[$], ref r1_packet_queue packets,
+                                    input r1_diag diag);
+            foreach (records[i]) begin
+                r1_packet p = make_packet('h12);
+                if (!r1_codec::valid_wc(p.dt,records[i].size(),diag)) return 0;
+                p.payload = records[i];
+                packets.push_back(p);
+            end
+            return 1;
+        endfunction
+
+        function bit build(input r1_config cfg, input r1_diag diag, output r1_packet_queue packets);
+            r1_packet_queue pending;
+            packets.delete();
+            if (!rows.size() || frame_no > 65535 || (line_sync && !zero_line_numbers &&
+                rows.size() > 65535) || vc >= (cfg.phy == R1_D ? 16 : 32)) begin
+                diag.fail("FRAME_CONFIG",-1,$sformatf("vc=%0d frame=%0d rows=%0d",vc,frame_no,rows.size()));
+                return 0;
+            end
+            pending.push_back(make_packet(0,frame_no));
+            if (!metadata(leading_metadata,pending,diag)) return 0;
+            foreach (rows[y]) begin
+                r1_packet p = make_packet(dt);
+                int unsigned number = zero_line_numbers ? 0 : y+1;
+                if (rows[y].size() != rows[0].size()) begin
+                    diag.fail("LINE_WIDTH",-1,$sformatf("line=%0d width=%0d expected=%0d",
+                              y,rows[y].size(),rows[0].size()));
+                    return 0;
+                end
+                if (!r1_codec::pack_raw(dt,rows[y],p.payload,diag,pad,pad_value)) return 0;
+                if (line_sync) pending.push_back(make_packet(2,number));
+                pending.push_back(p);
+                if (line_sync) pending.push_back(make_packet(3,number));
+            end
+            if (!metadata(trailing_metadata,pending,diag)) return 0;
+            pending.push_back(make_packet(1,frame_no));
+            packets = pending;
+            return 1;
         endfunction
     endclass
 

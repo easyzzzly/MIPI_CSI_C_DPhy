@@ -17,7 +17,7 @@ package r1_test_pkg;
         uvm_tlm_analysis_fifo #(r1_line) line_fifo;
         int vectors, observed, events_fd;
         int unsigned compared, tokens, frame_count, line_count, pixel_count;
-        int unsigned expected_count;
+        int unsigned expected_count, programmed_waits;
         int unsigned lane_samples[4];
         bit done, frame_mode;
         string variant;
@@ -117,6 +117,24 @@ package r1_test_pkg;
             end
         endfunction
 
+        // Attribute a pixel difference to its first differing transport byte.
+        // Packed RAW pixels have separate high-byte and low-bit positions.
+        function string locate_pixel(r1_burst actual, int dt, int x, int difference);
+            int group_size = r1_codec::group_size(dt);
+            int low_bits = group_size == 1 ? 0 : 8/group_size;
+            int j = x/group_size * (group_size + (low_bits != 0));
+            int unit_idx, lane, k;
+            r1_token tok;
+            j += (difference >> low_bits) ? x%group_size : group_size;
+            unit_idx = cfg.phy == R1_D ? 4 + j : j/2;
+            lane = unit_idx % cfg.n;
+            k = unit_idx/cfg.n + (cfg.phy == R1_C ? 7 : 0);
+            if (k >= actual.lanes[lane].size()) return "missing_observation ";
+            tok = actual.lanes[lane][k];
+            return $sformatf("payload_byte=%0d route=%0d beat=%0d slot=%0d sample_ps=%0d ",
+                j,lane,tok.beat,tok.slot,tok.time_ps);
+        endfunction
+
         task compare_packet(r1_packet p, input r1_pixels pixels, input r1_burst expected);
             r1_burst actual;
             r1_packet got;
@@ -145,17 +163,7 @@ package r1_test_pkg;
                     `uvm_fatal("R1_LINE","unexpected line")
                 foreach (pixels[x]) begin
                     if (pixels[x] != line.pixels[x]) begin
-                        // For the RAW10 anchor, x=0 changes the low bits in byte 4.
-                        int unit_idx = cfg.phy == R1_D ? 8 : 2;
-                        int lane = unit_idx % cfg.n;
-                        int k = unit_idx/cfg.n + (cfg.phy == R1_C ? 7 : 0);
-                        string context_str = "";
-                        if (p.dt == 'h2b && x == 0 && (pixels[x] ^ line.pixels[x]) < 4 &&
-                            k < actual.lanes[lane].size()) begin
-                            r1_token tok = actual.lanes[lane][k];
-                            context_str = $sformatf("payload_byte=4 route=%0d beat=%0d slot=%0d sample_ps=%0d ",
-                                lane,tok.beat,tok.slot,tok.time_ps);
-                        end
+                        string context_str = locate_pixel(actual,p.dt,x,pixels[x]^line.pixels[x]);
                         agent.diag.fail("PIXEL_MISMATCH",-1,$sformatf(
                             "%spacket=%0d vc=%0d line=%0d x=%0d expected=%0h actual=%0h",
                             context_str,compared,line.vc,line.line_seq,x,pixels[x],line.pixels[x]),compared);
@@ -184,6 +192,8 @@ package r1_test_pkg;
             else agent.start_source();
             repeat (expected_count) begin
                 read_record(p,pixels,expected);
+                if (cfg.stall_cycles && expected.lanes[cfg.stall_lane].size() >
+                    cfg.stall_beat*cfg.slots()) programmed_waits += cfg.stall_cycles;
                 if (variant inside {"pixel","crc"} && compared == 1)
                     agent.diag.hit("PIXEL_EDIT",(cfg.phy == R1_C ? 2 : 8)%cfg.n,
                         $sformatf("pixel[0] 000 -> 001, protection=%s",variant));
@@ -264,8 +274,8 @@ package r1_test_pkg;
                 `uvm_error("R1_TOTALS","expected 4 frames, 6 lines, 22 pixels, 12 short and 8 long")
             if (agent.diag.hits != (variant inside {"pixel","crc"}))
                 `uvm_error("R1_HITS","unexpected injection count")
-            if (cfg.stall_cycles && cfg.stall_beat == 0 &&
-                agent.diag.observations["PPI_WAIT"] < expected_count*cfg.stall_cycles)
+            if (cfg.stall_cycles && (!programmed_waits ||
+                agent.diag.observations["PPI_WAIT"] != programmed_waits))
                 `uvm_error("R1_STALL","programmed waiting was not observed")
         endfunction
 

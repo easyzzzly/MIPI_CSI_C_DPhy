@@ -61,10 +61,14 @@ package r1_types_pkg;
         endfunction
 
         function string invalid_reason();
+            if (link_id == "") return "link_id";
+            if (!(phy inside {R1_D,R1_C}) || !(dut_dir inside {R1_DUT_TX,R1_DUT_RX}) ||
+                !(access_mode inside {R1_PPI,R1_PINS})) return "invalid role";
             if (!(ui_ps inside {1000,2000})) return "ui_ps";
             if (phy == R1_D && !(n inside {1,2,4})) return "D lanes";
             if (phy == R1_C && !(n inside {1,2,3})) return "C trios";
             if (access_mode == R1_PINS && w != 0) return "pins width";
+            if (access_mode == R1_PINS && stall_cycles) return "pin backpressure";
             if (access_mode == R1_PPI) begin
                 if (phy == R1_D && !(w inside {8,16,32})) return "D width";
                 if (phy == R1_C && !(w inside {16,32,64})) return "C width";
@@ -257,9 +261,11 @@ package r1_types_pkg;
     virtual class r1_port;
         r1_config cfg;
         r1_diag diag;
+        pure virtual function void check_config();
         virtual task init_source(); endtask
         virtual task close_source(); endtask
         virtual task run_responder(); endtask
+        pure virtual task wait_abort();
         pure virtual task send(input r1_burst b);
         pure virtual task capture(output r1_burst b);
     endclass

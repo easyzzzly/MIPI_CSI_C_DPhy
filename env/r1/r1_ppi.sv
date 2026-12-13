@@ -132,7 +132,9 @@ package r1_ppi_pkg;
         local time origin;
         local int unsigned edges[N];
 
-        local function void check_config();
+        virtual function void check_config();
+            if (cfg == null || diag == null || vif == null)
+                $fatal(1,"PPI binding missing");
             if (cfg.n != N || cfg.w != W || (cfg.phy == R1_C) != C ||
                 cfg.access_mode != R1_PPI || cfg.invalid_reason() != "")
                 $fatal(1, "PPI configuration mismatch N=%0d W=%0d C=%b %s",
@@ -242,6 +244,11 @@ package r1_ppi_pkg;
             $fatal(1,"external Ready requires a passive PPI tap");
 `endif
             if (cfg.dut_dir == R1_DUT_TX) service(1);
+        endtask
+
+        virtual task wait_abort();
+            wait (vif.enabled === 1'b1);
+            wait (vif.enabled !== 1'b1);
         endtask
 
         virtual task init_source();

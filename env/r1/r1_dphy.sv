@@ -32,7 +32,12 @@ package r1_dphy_pkg;
         local bit running, stopping;
         local time first_rise;
 
-        local function void check_config();
+        virtual task wait_abort();
+            wait (vif.rst_n === 1'b1);
+            wait (vif.rst_n !== 1'b1);
+        endtask
+
+        virtual function void check_config();
             if (cfg==null || diag==null || vif==null)
                 `uvm_fatal("D_CFG", "Missing cfg, diag or vif")
             if (cfg.n != N || cfg.phy != R1_D || cfg.access_mode != R1_PINS ||

@@ -145,7 +145,7 @@ def _validate(vc: int, dt: int, field: int, short: bool) -> None:
     if not 0 <= field <= 0xFFFF:
         raise ValueError(f"16-bit field overflow: {field}")
     if (not 0 <= dt < 64 or is_short_packet_dt(dt) != short
-            or 5 <= dt <= 7 or dt == 0x17 or dt >= 0x39):
+            or 5 <= dt <= 7 or dt in (0x17, 0x1B, 0x25) or dt >= 0x39):
         raise ValueError(f"invalid packet type: {dt:#x}")
 
 

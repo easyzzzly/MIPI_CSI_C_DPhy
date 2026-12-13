@@ -25,6 +25,20 @@ package r1_cphy_pkg;
         local longint unsigned idle_since[`R1_N];
         local bit initialized;
 
+        virtual task wait_abort();
+            wait (vif.rst_n === 1'b1);
+            wait (vif.rst_n !== 1'b1);
+        endtask
+
+        virtual function void check_config();
+            if (cfg == null || diag == null || vif == null)
+                $fatal(1,"C-PHY binding missing");
+            if (cfg.n != `R1_N || cfg.phy != R1_C || cfg.access_mode != R1_PINS ||
+                cfg.invalid_reason() != "" || settle_ui >= cfg.prebegin_ui)
+                $fatal(1,"C-PHY profile mismatch: n=%0d pre=%0d settle=%0d %s",
+                       cfg.n,cfg.prebegin_ui,settle_ui,cfg.invalid_reason());
+        endfunction
+
         local function time burst_limit();
             // Include reference, S0, both headers, S1 and ceil((65535+2)/2)
             // words on one Trio. Never derive the watchdog from observed WC.
@@ -32,6 +46,7 @@ package r1_cphy_pkg;
         endfunction
 
         virtual task init_source();
+            check_config();
             if (cfg.dut_dir == R1_DUT_TX) begin
                 if (replay_fd) $fclose(replay_fd);
                 if (!replay_path.len()) void'($value$plusargs("R1_CPHY_FILE=%s", replay_path));
@@ -364,6 +379,7 @@ package r1_cphy_pkg;
         endtask
 
         virtual task capture(output r1_burst b);
+            check_config();
             forever begin
                 wait(vif.rst_n === 1'b1);
                 b = new();

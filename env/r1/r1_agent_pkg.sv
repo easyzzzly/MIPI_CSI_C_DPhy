@@ -99,7 +99,11 @@ package r1_agent_pkg;
         r1_source_driver drv;
         uvm_sequencer #(r1_burst) sqr;
         uvm_analysis_port #(r1_packet) intent_ap;
-        bit ready;
+        bit ready, abort_expected;
+        int unsigned submitted;
+        local bit injection_armed;
+        local int unsigned injection_packet, injection_lane, injection_index;
+        local string injection_code;
 
         function new(string name, uvm_component parent);
             super.new(name,parent);
@@ -144,25 +148,80 @@ package r1_agent_pkg;
             if (drv != null) drv.seq_item_port.connect(sqr.seq_item_export);
         endfunction
 
+        function void end_of_elaboration_phase(uvm_phase phase);
+            super.end_of_elaboration_phase(phase);
+            tap.check_config();
+            if (active_port != null) active_port.check_config();
+            `uvm_info("R1_BIND",$sformatf("link=%s role=%s access=%s direction=%s phy=%s n=%0d w=%0d ui_ps=%0d",
+                cfg.link_id,is_active.name(),cfg.access_mode.name(),cfg.dut_dir.name(),
+                cfg.phy.name(),cfg.n,cfg.w,cfg.ui_ps),UVM_NONE)
+        endfunction
+
         task run_phase(uvm_phase phase);
-            if (is_active == UVM_ACTIVE && cfg.dut_dir == R1_DUT_TX)
-                active_port.run_responder();
+            fork
+                if (is_active == UVM_ACTIVE && cfg.dut_dir == R1_DUT_TX)
+                    active_port.run_responder();
+                forever begin
+                    tap.wait_abort();
+                    if (!abort_expected) diag.fail("UNEXPECTED_RESET",-1,"link reset or disabled");
+                    reset_epoch();
+                    abort_expected = 0;
+                end
+            join
         endtask
 
         // Explicit source lifecycle allows the enclosing test to coordinate
         // power, reset and drain without the agent raising its own objection.
         task start_source();
+            bit completed;
+            int unsigned starting_epoch = diag.epoch;
             if (drv == null || ready) `uvm_fatal("R1_ROLE", "cannot start source")
+            fork
+                begin
+                    #(64'(cfg.init_ps)+10000000);
+                    if (!completed) `uvm_fatal("R1_INIT_TIMEOUT","no initial Stop or Enable")
+                end
+            join_none
             active_port.init_source();
-            ready = 1;
+            completed = 1;
+            ready = starting_epoch == diag.epoch || cfg.access_mode == R1_PPI;
         endtask
+
+        function void arm_fault(string code, int unsigned packet_index, int unsigned lane,
+                                int unsigned index = 0);
+            if (drv == null || injection_armed || code == "" || packet_index < submitted ||
+                lane >= cfg.n || cfg.fault != "") begin
+                diag.fail("FAULT_TARGET",lane,"invalid role, duplicate or expired target");
+                return;
+            end
+            injection_code = code;
+            injection_packet = packet_index;
+            injection_lane = lane;
+            injection_index = index;
+            injection_armed = 1;
+        endfunction
 
         task send_burst(input r1_burst b);
             r1_send_seq seq;
+            int unsigned before_hits = diag.hits;
+            bit inject = injection_armed && submitted == injection_packet;
             if (!ready || drv == null || b == null) `uvm_fatal("R1_ROLE", "source not ready")
             seq = new();
-            seq.burst = b;
+            if (!$cast(seq.burst,b.clone())) `uvm_fatal("R1_COPY","invalid burst")
+            seq.burst.burst_id = submitted++;
+            if (inject) begin
+                cfg.fault = injection_code;
+                cfg.fault_lane = injection_lane;
+                cfg.fault_index = injection_index;
+            end
             seq.start(sqr);
+            if (inject) begin
+                cfg.fault = "";
+                injection_armed = 0;
+                if (diag.hits != before_hits+1)
+                    diag.fail("FAULT_COUNT",injection_lane,
+                        $sformatf("target=%s hits=%0d",injection_code,diag.hits-before_hits));
+            end
         endtask
 
         task send_packet(input r1_packet p);
@@ -174,8 +233,37 @@ package r1_agent_pkg;
             if (b == null) `uvm_fatal("R1_ENCODE", "packet rejected")
             b.epoch = diag.epoch;
             snapshot.epoch = diag.epoch;
+            snapshot.burst_id = submitted;
             intent_ap.write(snapshot);
             send_burst(b);
+        endtask
+
+        task send_short(int unsigned vc, int unsigned dt, int unsigned value);
+            r1_packet p = new();
+            if (dt >= 16) `uvm_fatal("SHORT_FORMAT","short packet DT required")
+            p.vc = vc;
+            p.dt = dt;
+            p.short_data = value;
+            send_packet(p);
+        endtask
+
+        task send_long(int unsigned vc, int unsigned dt, r1_bytes data);
+            r1_packet p = new();
+            if (dt < 16) `uvm_fatal("LONG_FORMAT","long packet DT required")
+            p.vc = vc;
+            p.dt = dt;
+            p.payload = data;
+            send_packet(p);
+        endtask
+
+        task send_frame(r1_frame_plan plan);
+            r1_packet_queue packets;
+            int unsigned epoch = diag.epoch;
+            if (!plan.build(cfg,diag,packets)) return;
+            foreach (packets[i]) begin
+                if (diag.epoch != epoch) return;
+                send_packet(packets[i]);
+            end
         endtask
 
         task stop_source();
@@ -187,9 +275,21 @@ package r1_agent_pkg;
         function void reset_epoch();
             diag.observe("RESET",-1,$sformatf("aborting epoch %0d",diag.epoch));
             diag.epoch++;
-            ready = 0;
+            // PPI service owns its re-arming thread; do not start a second clock.
+            if (cfg.access_mode != R1_PPI) ready = 0;
+            if (injection_armed) begin
+                diag.fail("FAULT_ABORT",injection_lane,injection_code);
+                injection_armed = 0;
+                cfg.fault = "";
+            end
             mon.frames.reset();
             if (drv != null) drv.epoch = diag.epoch;
+        endfunction
+
+        function void check_phase(uvm_phase phase);
+            super.check_phase(phase);
+            if (injection_armed) diag.fail("FAULT_MISS",injection_lane,injection_code);
+            if (abort_expected) diag.fail("RESET_MISS",-1,"planned reset not observed");
         endfunction
     endclass
 endpackage

@@ -145,7 +145,8 @@ module r1_protocol_test;
         string reason;
         for (int d = 0; d < 64; d++) begin
             reason = "";
-            if (d inside {5,6,7,23,27,37,57,62,63}) reason = "RESERVED";
+            // CSI-2 Table 10: 0x3E is CSE (defined, not supported here).
+            if (d inside {5,6,7,23,27,37,57,58,59,60,61,63}) reason = "RESERVED";
             else if (!(d inside {[0:3],[8:15],[18:22],42,43,44})) reason = "UNSUPPORTED";
             check(r1_codec::dt_error(d) == reason,"DT table");
             if (reason != "") begin
@@ -440,6 +441,29 @@ module r1_protocol_test;
         errors();
     endfunction
 
+    function automatic void frame_plans();
+        r1_frame_plan plan = new();
+        r1_packet_queue packets;
+        plan.vc = 5;
+        plan.dt = 'h2b;
+        plan.rows.push_back(anchor);
+        check(plan.build(cfg,diag,packets) && packets.size()==3 &&
+              packets[0].dt==0 && packets[0].short_data==1 && packets[1].payload==raw &&
+              packets[2].dt==1,"RAW10 frame plan");
+        plan.line_sync = 1;
+        plan.leading_metadata.push_back('{'h12,'h34});
+        plan.trailing_metadata.push_back('{'hab,'h12,'h3c});
+        plan.rows.push_back(anchor);
+        check(plan.build(cfg,diag,packets) && packets.size()==10 &&
+              packets[1].dt=='h12 && packets[2].short_data==1 &&
+              packets[5].short_data==2 && packets[7].dt==3 &&
+              packets[8].payload.size()==3,"metadata and optional line numbering");
+        errors();
+        void'(plan.rows[1].pop_back());
+        check(!plan.build(cfg,diag,packets) && packets.size()==0,"reject before FS");
+        errors("LINE_WIDTH");
+    endfunction
+
     initial begin
         diag = new("diag",null);
         // Expected negative reports are checked by exact ID and multiplicity.
@@ -459,6 +483,7 @@ module r1_protocol_test;
         redundancy();
         images();
         stream();
+        frame_plans();
         $display("R1_PROTOCOL_PASS checks=%0d frames=%0d lines=%0d",checks,fs.seen.size(),ls.seen.size());
         $finish;
     end

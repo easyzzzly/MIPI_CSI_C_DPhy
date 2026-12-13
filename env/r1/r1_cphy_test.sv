@@ -124,9 +124,12 @@ module r1_cphy_test;
         src.diag = d;
         mon.diag = d;
         src.cfg = new();
-        mon.cfg = new();
+        src.cfg.phy = R1_C;
+        src.cfg.access_mode = R1_PINS;
+        src.cfg.w = 0;
+        src.cfg.n = `R1_N;
         src.cfg.init_ps = 120000;
-        mon.cfg.init_ps = 120000;
+        mon.cfg = src.cfg.observer_config();
         for (int i = 0; i < `R1_N; i++) begin
             src.reference_state[i] = i*2;
             foreach (words[j]) begin

@@ -13,6 +13,7 @@ from tempfile import mkdtemp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "golden"))
 from r1_vectors import Intent, raw, stream, stress, write_vectors
+from mipi_ref.csi2 import crc16
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "sim" / "r1"
@@ -118,14 +119,13 @@ def scenario(p, variant, seed):
 def check_records(out, p, items):
     count = 0
     bins = set()
+    first_ps, last_ps = None, 0
     with (out / "observed.txt").open() as f:
         for i, item in enumerate(items):
             rows = item.routes(p.phy, p.n)
             for lane, row in enumerate(rows):
                 prefix = int(p.phy == "C" and p.direction == "RX")
-                if p.width:
-                    tail = 1 + (len(row) + prefix - 1) % p.slots
-                    bins.add(f"lane{lane}:mask{(1 << tail)-1:X}")
+                previous = 0
                 for k, expected in enumerate(row):
                     sample = f.readline().split()
                     if len(sample) != 10 or sample[:4] != ["T", str(i), str(lane), str(k)]:
@@ -133,15 +133,27 @@ def check_records(out, p, items):
                     if p.width and tuple(map(int, sample[5:7])) != divmod(k + prefix, p.slots):
                         raise ValueError(f"bad coordinate {sample}")
                     actual = (65536 + int(sample[9])) if int(sample[7]) else int(sample[8], 16)
-                    if actual != expected or int(sample[4]) <= 0:
+                    timestamp = int(sample[4])
+                    if actual != expected or timestamp <= 0 or timestamp < previous:
                         raise ValueError(f"{sample}: expected {expected:#x} with timestamp")
+                    previous = timestamp
+                    first_ps = timestamp if first_ps is None else min(first_ps, timestamp)
+                    last_ps = max(last_ps, timestamp)
+                    if p.width and int(sample[7]):
+                        bins.add(f"lane{lane}:S1_slot{sample[6]}")
                     count += 1
+                if p.width:
+                    # Use the last *observed* slot after proving compact order.
+                    bins.add(f"lane{lane}:mask{(2 << int(sample[6]))-1:X}")
             packet = f.readline().split()
             if (len(packet) != 12 or packet[:4] != ["P", str(i), str(item.vc), str(item.dt)]
                     or int(packet[5]) != len(item.data) or int(packet[-1]) != item.stale_crc):
                 raise ValueError(f"bad packet {i}: {packet}")
             if item.stale_crc and [int(v, 16) for v in packet[9:11]] != [0xA98E, 0xB807]:
                 raise ValueError("stale footer or recomputed CRC changed")
+            if item.dt >= 16 and not item.stale_crc and (
+                    [int(v, 16) for v in packet[9:11]] != [crc16(item.data)] * 2):
+                raise ValueError(f"CRC disagrees with oracle at packet {i}")
             if item.dt < 16 and int(packet[4]) != item.field:
                 raise ValueError(f"short data mismatch {i}")
             if p.phy == "C":
@@ -150,10 +162,10 @@ def check_records(out, p, items):
                     if (len(header) != 7 or header[:3] != ["H", str(i), str(lane)]
                             or header[4] != "1" or header[6] != "1"):
                         raise ValueError(f"missing good header copies {i}:{lane}: {header}")
-            bins.add(f"vc{item.vc}:dt{item.dt:02X}")
+            bins.add(f"vc{packet[2]}:dt{int(packet[3]):02X}")
         if f.read().strip():
             raise ValueError("unexpected observations")
-    return count, sorted(bins)
+    return count, sorted(bins), first_ps, last_ps
 
 
 def check_run(out, p, items, variant):
@@ -177,7 +189,7 @@ def check_run(out, p, items, variant):
         raise ValueError("inactive PPI assertions")
     totals = re.findall(r"\[R1_TOTAL\] packets=(\d+) tokens=(\d+) frames=(\d+) lines=(\d+) "
                         r"pixels=(\d+) hits=(\d+) errors=(\d+)", text)
-    tokens, bins = check_records(out, p, items)
+    tokens, bins, first_ps, last_ps = check_records(out, p, items)
     expected = (len(items), tokens, sum(x.dt == 1 for x in items),
                 sum(bool(x.pixels) for x in items), sum(len(x.pixels) for x in items),
                 int(negative), errors)
@@ -194,6 +206,8 @@ def check_run(out, p, items, variant):
                 if f"lane{lane}:mask{(1 << size)-1:X}" not in bins:
                     raise ValueError(f"uncovered tail lane={lane}, slots={size}")
     return {"tokens": tokens, "packets": len(items), "frames": expected[2],
+            "first_sample_ps": first_ps, "last_sample_ps": last_ps,
+            "payload_bytes": sum(len(x.data) for x in items),
             "pixels": expected[4], "expected_errors": errors, "bins": bins, "assertions": attempts}
 
 
@@ -207,10 +221,18 @@ def simulate(root, directory, p, rate, variant, seed):
     cmd = [str(directory / "simv"), "+UVM_VERBOSITY=UVM_LOW", f"+ntb_random_seed={seed}",
            f"+R1_TX={int(p.direction == 'TX')}", f"+R1_UI_PS={ui}", f"+R1_LINK={p.key}",
            f"+R1_CASE={variant}", f"+R1_BUDGET_PS={budget}", "+R1_CPHY_FILE=states.txt"]
-    if p.width and p.direction == "TX" and variant in ("stream", "stress"):
-        cmd += [f"+R1_WAIT={5 if variant == 'stream' else seed}"]
+    if p.width and p.direction == "TX":
+        if variant in ("stream", "stress"):
+            cmd += [f"+R1_WAIT={5 if variant == 'stream' else seed}"]
+        if variant == "crc":
+            last = (len(items[1].routes(p.phy, p.n)[0]) - 1) // p.slots
+            cmd += ["+R1_WAIT=5", f"+R1_WAIT_BEAT={last}"]
+        if variant == "pixel" and p.phy == "C":
+            cmd += ["+R1_WAIT=1", f"+R1_WAIT_BEAT={3 // p.slots}"]
     if p.width and p.direction == "RX" and p.n > 1 and variant in ("stream", "stress"):
         cmd += [f"+R1_SKEW_PS={ui * (p.width if p.phy == 'D' else 7*p.slots) // 2}"]
+    if p.width and p.direction == "RX" and variant == "tails":
+        cmd.append("+R1_CONT=0")
     if not p.width and p.phy == "D":
         cmd += [f"+R1_CONT={int(variant != 'noncontinuous')}"]
     if not p.width and p.phy == "C" and p.direction == "RX":
@@ -224,12 +246,58 @@ def simulate(root, directory, p, rate, variant, seed):
     try:
         execute(cmd, out, "sim.log", 240)
         result.update(check_run(out, p, items, variant))
+        result["evidence"] = {name: digest(out / name) for name in (
+            "sim.log", "manifest.json", "boundary.fsdb", "activity.rpt", "events.txt", "observed.txt")}
         result["status"] = "PASS"
+    except FileNotFoundError as exc:
+        result.update(status="BLOCKED", reason=str(exc))
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         result.update(status="FAIL", reason=str(exc))
     save(out / "result.json", result)
     print(result["status"], result["key"], result.get("reason", ""), flush=True)
     return result
+
+
+def audit(root):
+    """Verify an archived run without trusting a PASS line or executing its commands."""
+    plan = json.loads((root / "plan.json").read_text())
+    summary = json.loads((root / "summary.json").read_text())
+    run = json.loads((root / "run.json").read_text())
+    profiles_by_key = {p.key: p for p in profiles()}
+    expected = {(key, r, v, s) for key, variants in plan.items() for r, v, s in variants}
+    if not expected or len(expected) != sum(map(len, plan.values())):
+        raise ValueError("empty or duplicate run plan")
+    if run["args"]["matrix"] and run["args"]["case"] in ("stream", "acceptance"):
+        required = {(key, rate) for key in profiles_by_key for rate in (500, 1000)}
+        if {(k, r) for k, r, v, s in expected if v == "stream"} != required:
+            raise ValueError("incomplete stream matrix")
+    saved = {row["key"]: row for row in summary["rows"]}
+    if (len(summary["rows"]) != len(expected) or len(saved) != len(expected)
+            or summary["passed"] != summary["total"] or summary["total"] != len(expected)):
+        raise ValueError("incomplete or failed summary")
+    for key, rate, variant, seed in sorted(expected):
+        p = profiles_by_key[key]
+        out = root / key / str(rate) / variant / str(seed)
+        manifest = json.loads((out / "manifest.json").read_text())
+        result = json.loads((out / "result.json").read_text())
+        if ([manifest[k] for k in ("profile","rate","case","seed")] != [key,rate,variant,seed]
+                or result != saved[f"{key}:{rate}:{variant}:{seed}"] or result["status"] != "PASS"):
+            raise ValueError(f"wrong run identity or status: {out}")
+        build_dir = root / "build" / manifest["build"]
+        if not (build_dir / "compile.log").stat().st_size or not (build_dir / "simv.daidir").is_dir():
+            raise ValueError(f"missing compile evidence: {build_dir}")
+        for name in ("manifest.json","boundary.fsdb","activity.rpt","observed.txt","events.txt","sim.log"):
+            if digest(out / name) != result["evidence"][name]:
+                raise ValueError(f"modified evidence: {out / name}")
+        for name in ("vectors.txt","states.txt"):
+            if digest(out / name) != manifest["inputs"][name]:
+                raise ValueError(f"modified input: {out / name}")
+        tokens, bins, start, end = check_records(out, p, scenario(p,variant,seed))
+        if (tokens,bins,start,end) != tuple(result[k] for k in
+                ("tokens","bins","first_sample_ps","last_sample_ps")):
+            raise ValueError(f"reconstructed observations disagree: {out}")
+    print(f"R1_AUDIT_PASS {len(expected)} cases at {run['sha']}")
+    return 0
 
 
 def main():
@@ -238,12 +306,15 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--matrix", action="store_true")
     mode.add_argument("--profile", choices=choices)
+    mode.add_argument("--audit", type=Path)
     parser.add_argument("--case", choices=("acceptance","stream","pixel","crc","tails","stress","wide",
                                             "length","noncontinuous"), default="stream")
     parser.add_argument("--rate", type=int, choices=(500,1000), default=1000)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=1)
     args = parser.parse_args()
+    if args.audit:
+        return audit(args.audit)
     selected = list(choices.values()) if args.matrix else [choices[args.profile]]
     if args.case == "noncontinuous":
         selected = [p for p in selected if not p.width and p.phy == "D"]

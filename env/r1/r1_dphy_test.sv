@@ -14,7 +14,7 @@ module r1_dphy_test;
     int received;
     byte unsigned vector_bytes[8] = '{8'h55,8'haa,8'h81,8'hb8,0,0,8'hff,8'hff};
 
-    initial #10000000000 $fatal(1,"D test timeout");
+    initial #10ms $fatal(1,"D test timeout");
 
     // Standalone tester for the VIP output: lock on the first HS-1 of
     // the known leader, then compare every wire level at fixed offsets.
