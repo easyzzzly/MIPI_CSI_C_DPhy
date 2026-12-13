@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "golden"))
-from r1_vectors import Intent, SYNC, raw, stream, stress, write_vectors
+from r1_vectors import Intent, raw, stream, stress, write_vectors
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "sim" / "r1"
@@ -238,7 +238,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--matrix", action="store_true")
     mode.add_argument("--profile", choices=choices)
-    parser.add_argument("--case", choices=("stream","pixel","crc","tails","stress","wide",
+    parser.add_argument("--case", choices=("acceptance","stream","pixel","crc","tails","stress","wide",
                                             "length","noncontinuous"), default="stream")
     parser.add_argument("--rate", type=int, choices=(500,1000), default=1000)
     parser.add_argument("--seed", type=int, default=1)
@@ -261,18 +261,39 @@ def main():
     groups = {}
     for p in selected:
         groups.setdefault((p.phy, p.n, p.width), []).append(p)
-    rates = (500,1000) if args.matrix else (args.rate,)
-    seeds = (1,2,3) if args.matrix and args.case == "stress" else (args.seed,)
+    def cases(p):
+        if args.case != "acceptance":
+            for rate in ((500,1000) if args.matrix else (args.rate,)):
+                for seed in ((1,2,3) if args.matrix and args.case == "stress" else (args.seed,)):
+                    yield rate, args.case, seed
+            return
+        for rate in (500,1000):
+            yield rate, "stream", 1
+        for variant in ("pixel", "crc", "tails"):
+            yield 1000, variant, 1
+        if not p.width and p.phy == "D":
+            yield 1000, "noncontinuous", 1
+        if p.n == (4 if p.phy == "D" else 3) and p.width in (0,32 if p.phy == "D" else 64):
+            for seed in (1,2,3):
+                yield 1000, "stress", seed
+            yield 1000, "wide", 1
+        if p.n == 1 and p.width in (0,8 if p.phy == "D" else 16):
+            yield 500, "length", 1
+
+    plan = {p.key: list(cases(p)) for p in selected}
+    save(root / "plan.json", plan)
 
     def run_group(group):
         directory = build(group[0], root)
-        return [simulate(root,directory,p,r,args.case,s)
-                for p in group for r in rates for s in seeds]
+        return [simulate(root,directory,p,r,v,s)
+                for p in group for r,v,s in plan[p.key]]
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         rows = [record for results in pool.map(run_group, groups.values()) for record in results]
-    total = len(selected) * len(rates) * len(seeds)
-    if not rows or len({row["key"] for row in rows}) != total:
+    keys = {f"{p}:{r}:{v}:{s}" for p, cases_for_p in plan.items()
+            for r,v,s in cases_for_p}
+    total = sum(map(len, plan.values()))
+    if not rows or len(rows) != total or len(keys) != total or {row["key"] for row in rows} != keys:
         raise RuntimeError("missing or duplicate outcomes")
     passed = sum(r["status"] == "PASS" for r in rows)
     save(root / "summary.json", {"passed": passed, "total": total, "rows": rows})
